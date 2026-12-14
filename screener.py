@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
-Reproduce a TradingView stock screen over the *global* equity universe using the
-free, public scanner endpoint (via the `tradingview-screener` package). No paid
-TradingView plan required.
+Reproduce a TradingView stock screen over the *global* equity universe using
+TradingView's free, public scanner endpoint. No paid TradingView plan required.
 
 Filters (a row must pass ALL five):
   1. Price within 10% of its 52-week high: (price_52_week_high / close) - 1
@@ -39,7 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
-from tradingview_screener import Query, col
+import requests
 
 # --------------------------------------------------------------------------- #
 # Tunable thresholds  (edit these)                                            #
@@ -82,22 +81,29 @@ VIEW_TEMPLATE = Path(__file__).with_name("screener_view.html")
 PAGE_SIZE = 500  # rows per request; the endpoint is paginated via range [offset, offset+n]
 
 
-def build_query() -> Query:
-    """Server-side query: global universe + the three globally-safe predicates."""
-    return (
-        Query()
-        .set_markets()  # empty -> /global/scan, the full multi-market equity universe
-        .select(*FIELDS)
-        .where(
-            # (price_52_week_high / close) between (1+min) and (1+max)
-            col("price_52_week_high").between_pct(
-                "close", 1.0 + MIN_PCT_BELOW_52W_HIGH, 1.0 + MAX_PCT_BELOW_52W_HIGH
-            ),
-            col("Perf.1M") > MIN_1M_PERF_PCT,
-            col("volume") > MIN_VOLUME,
-        )
-        .order_by("Perf.1M", ascending=False)
-    )
+def build_payload(offset: int) -> dict:
+    """Build a request for TradingView's public global scanner endpoint."""
+    return {
+        "markets": [],
+        "symbols": {"query": {"types": []}, "tickers": []},
+        "options": {"lang": "en"},
+        "columns": FIELDS,
+        "filter": [
+            {
+                "left": "price_52_week_high",
+                "operation": "in_range%",
+                "right": [
+                    "close",
+                    1.0 + MIN_PCT_BELOW_52W_HIGH,
+                    1.0 + MAX_PCT_BELOW_52W_HIGH,
+                ],
+            },
+            {"left": "Perf.1M", "operation": "greater", "right": MIN_1M_PERF_PCT},
+            {"left": "volume", "operation": "greater", "right": MIN_VOLUME},
+        ],
+        "sort": {"sortBy": "Perf.1M", "sortOrder": "desc"},
+        "range": [offset, offset + PAGE_SIZE],
+    }
 
 
 def fetch_all() -> tuple[int, pd.DataFrame]:
@@ -106,8 +112,20 @@ def fetch_all() -> tuple[int, pd.DataFrame]:
     frames: list[pd.DataFrame] = []
     total = 0
     while True:
-        q = build_query().offset(offset).limit(offset + PAGE_SIZE)
-        total, df = q.get_scanner_data()
+        response = requests.post(
+            "https://scanner.tradingview.com/global/scan",
+            json=build_payload(offset),
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        result = response.json()
+        total = result["totalCount"]
+        rows = result["data"]
+        df = pd.DataFrame(
+            ([row["s"], *row["d"]] for row in rows),
+            columns=["ticker", *FIELDS],
+        )
         if df.empty:
             break
         frames.append(df)
