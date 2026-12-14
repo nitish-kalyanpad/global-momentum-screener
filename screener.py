@@ -3,6 +3,11 @@
 Reproduce a TradingView stock screen over the *global* equity universe using
 TradingView's free, public scanner endpoint. No paid TradingView plan required.
 
+The same five filters are also run over crypto pairs (spot and perpetual swaps) as a
+separate asset class. Each output row carries `asset_class` ("stock" or "crypto");
+the HTML view opens on stocks and has a switch for crypto. ETFs, futures and indices
+are in neither set.
+
 Filters (a row must pass ALL five):
   1. Price within 10% of its 52-week high: (price_52_week_high / close) - 1
      is between MIN_PCT_BELOW_52W_HIGH and MAX_PCT_BELOW_52W_HIGH.
@@ -81,10 +86,53 @@ VIEW_TEMPLATE = Path(__file__).with_name("screener_view.html")
 PAGE_SIZE = 500  # rows per request; the endpoint is paginated via range [offset, offset+n]
 
 
-def build_payload(offset: int) -> dict:
+def _expr(left: str, operation: str, right) -> dict:
+    return {"expression": {"left": left, "operation": operation, "right": right}}
+
+
+def _all(*operands: dict) -> dict:
+    return {"operation": {"operator": "and", "operands": list(operands)}}
+
+
+# Which instruments count as each asset class. STOCK_TYPES is the default the
+# tradingview-screener package used to send: common and preferred shares,
+# depositary receipts and non-ETF funds, excluding pre-IPO listings. Without it the
+# global scanner also returns crypto, ETFs, futures and indices.
+STOCK_TYPES = {
+    "operator": "and",
+    "operands": [
+        {
+            "operation": {
+                "operator": "or",
+                "operands": [
+                    _all(_expr("type", "equal", "stock"), _expr("typespecs", "has", ["common"])),
+                    _all(_expr("type", "equal", "stock"), _expr("typespecs", "has", ["preferred"])),
+                    _all(_expr("type", "equal", "dr")),
+                    _all(
+                        _expr("type", "equal", "fund"),
+                        _expr("typespecs", "has_none_of", ["etf", "mutual", "closedend"]),
+                    ),
+                ],
+            }
+        },
+        _expr("typespecs", "has_none_of", ["pre-ipo"]),
+    ],
+}
+CRYPTO_TYPES = {
+    "operator": "and",
+    "operands": [
+        _expr("typespecs", "has", ["crypto"]),
+        _expr("type", "in_range", ["spot", "swap"]),  # tradable pairs and perpetuals, not indices
+    ],
+}
+ASSET_CLASSES = {"stock": STOCK_TYPES, "crypto": CRYPTO_TYPES}
+
+
+def build_payload(offset: int, types: dict) -> dict:
     """Build a request for TradingView's public global scanner endpoint."""
     return {
         "markets": [],
+        "filter2": types,
         "symbols": {"query": {"types": []}, "tickers": []},
         "options": {"lang": "en"},
         "columns": FIELDS,
@@ -107,14 +155,25 @@ def build_payload(offset: int) -> dict:
 
 
 def fetch_all() -> tuple[int, pd.DataFrame]:
-    """Page through the entire server-side result set."""
+    """Fetch every asset class and tag each row with its `asset_class`."""
+    total = 0
+    frames: list[pd.DataFrame] = []
+    for asset_class, types in ASSET_CLASSES.items():
+        count, df = fetch_class(types)
+        total += count
+        frames.append(df.assign(asset_class=asset_class))
+    return total, pd.concat(frames, ignore_index=True)
+
+
+def fetch_class(types: dict) -> tuple[int, pd.DataFrame]:
+    """Page through the entire server-side result set for one asset class."""
     offset = 0
     frames: list[pd.DataFrame] = []
     total = 0
     while True:
         response = requests.post(
             "https://scanner.tradingview.com/global/scan",
-            json=build_payload(offset),
+            json=build_payload(offset, types),
             headers={"User-Agent": "Mozilla/5.0"},
             timeout=30,
         )
@@ -147,11 +206,13 @@ def apply_client_side_filters(df: pd.DataFrame, min_market_cap: float | None) ->
     if REQUIRE_ABOVE_SMA200:
         df = df[df["close"] > df["SMA200"]]
 
-    # Optional microcap cut. market_cap_basic is in each instrument's fundamental
-    # currency (mixed across markets), so this is an approximate, per-symbol cut.
-    # A null market cap cannot be shown to clear the bar, so it is dropped.
+    # Optional microcap cut, stocks only (crypto pairs have no market cap).
+    # market_cap_basic is in USD. A stock with no market cap cannot be shown to
+    # clear the bar, so it is dropped.
     if min_market_cap is not None:
-        df = df[df["market_cap_basic"].notna() & (df["market_cap_basic"] >= min_market_cap)]
+        is_stock = df["asset_class"] == "stock"
+        big_enough = df["market_cap_basic"].notna() & (df["market_cap_basic"] >= min_market_cap)
+        df = df[~is_stock | big_enough]
 
     return df
 
@@ -172,9 +233,13 @@ def to_output(df: pd.DataFrame) -> pd.DataFrame:
             "pct_below_52w_high": (df["price_52_week_high"] / df["close"] - 1.0) * 100.0,
             "SMA20": df["SMA20"],
             "SMA200": df["SMA200"],
+            "asset_class": df["asset_class"],
         }
     )
-    return out.sort_values("Perf.1M", ascending=False).reset_index(drop=True)
+    # stocks first, then crypto; each by 1M performance, best first
+    out["_order"] = (out["asset_class"] != "stock").astype(int)
+    out = out.sort_values(["_order", "Perf.1M"], ascending=[True, False]).drop(columns="_order")
+    return out.reset_index(drop=True)
 
 
 def render_html(df: pd.DataFrame, min_market_cap: float | None) -> str:
@@ -195,6 +260,7 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None) -> str:
             "s20": (df["close"] / df["SMA20"] - 1.0) * 100.0,
             "s200": (df["close"] / df["SMA200"] - 1.0) * 100.0,
             "vol": df["volume"],
+            "ac": df["asset_class"],
         }
     ).sort_values("pf", ascending=False)
     meta = {
@@ -258,13 +324,15 @@ def main() -> int:
         Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap)))
         print(f"wrote {args.html}", file=sys.stderr)
 
-    print(f"\n{len(out)} stocks passed all five filters"
-          + (f" (min market cap {args.min_market_cap:g})" if args.min_market_cap else "")
+    stocks = out[out["asset_class"] == "stock"]
+    crypto = out[out["asset_class"] == "crypto"]
+    print(f"\n{len(stocks)} stocks and {len(crypto)} crypto pairs passed all five filters"
+          + (f" (min market cap {args.min_market_cap:g}, stocks only)" if args.min_market_cap else "")
           + f" -> wrote {args.out}\n")
 
     with pd.option_context("display.width", 200, "display.max_columns", 20,
                            "display.float_format", lambda v: f"{v:,.4g}"):
-        print(out.head(20).to_string(index=False))
+        print(stocks.head(20).drop(columns="asset_class").to_string(index=False))
 
     return 0
 

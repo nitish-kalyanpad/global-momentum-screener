@@ -35,6 +35,8 @@
 }
 
 * { box-sizing: border-box; }
+/* the `hidden` attribute must win over component rules like `.setup { display: flex }` */
+[hidden] { display: none !important; }
 body {
   margin: 0;
   background: var(--bg);
@@ -96,6 +98,13 @@ a.tk:hover { text-decoration: underline; }
 .pager .goto { display: flex; align-items: center; gap: 6px; margin-left: 12px; color: var(--muted); }
 .pager input[type="number"] { width: 64px; }
 .pn { display: flex; align-items: center; gap: 4px; font-family: var(--font-num); color: var(--muted); }
+
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; flex: none; }
+.seg button { border: 0; border-radius: 0; height: 30px; padding: 0 14px; background: var(--panel); color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--link); color: var(--on-accent); font-weight: 600; }
+.seg button[aria-pressed="true"]:hover { background: var(--link); }
+.seg .n { font-size: 11px; margin-left: 6px; opacity: 0.8; }
 
 .runbox { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; }
 .runrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; }
@@ -171,8 +180,12 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
   </section>
 
   <div class="bar">
+    <div class="seg" role="group" aria-label="Asset class">
+      <button type="button" id="ac-stock" data-ac="stock" aria-pressed="true">Stocks<span class="n" id="n-stock"></span></button>
+      <button type="button" id="ac-crypto" data-ac="crypto" aria-pressed="false">Crypto<span class="n" id="n-crypto"></span></button>
+    </div>
     <div class="count" id="count" aria-live="polite"></div>
-    <label class="ctl" for="mc">Market cap
+    <label class="ctl" for="mc" id="mc-ctl">Market cap
       <select id="mc">
         <option value="0">All</option>
         <option value="100000000">≥ $100M</option>
@@ -185,7 +198,7 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
     <label class="ctl" for="ex">Exchange
       <select id="ex"><option value="">All</option></select>
     </label>
-    <label class="ctl" for="cn">Country
+    <label class="ctl" for="cn" id="cn-ctl">Country
       <select id="cn"><option value="">All</option></select>
     </label>
     <input type="search" id="q" placeholder="Search" aria-label="Search ticker or company">
@@ -209,24 +222,27 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
 <script>
 const DATA = __DATA__;
 const PAGE = 50;
+// `stock: true` columns are empty for crypto pairs, so the crypto view leaves them out
 const COLS = [
   { k: 'no', label: 'No.', cls: 'n', sort: false },
   { k: 't', label: 'Ticker', sort: 'str' },
-  { k: 'co', label: 'Company', sort: 'str' },
-  { k: 'se', label: 'Sector', sort: 'str' },
-  { k: 'in', label: 'Industry', sort: 'str' },
-  { k: 'ct', label: 'Country', sort: 'str' },
-  { k: 'mc', label: 'Market Cap', cls: 'n', sort: 'num', tip: 'Market capitalisation in USD' },
-  { k: 'px', label: 'Price', cls: 'n', sort: 'num', tip: 'Last close, in the listing currency' },
+  { k: 'co', label: 'Company', cryptoLabel: 'Pair', sort: 'str' },
+  { k: 'se', label: 'Sector', sort: 'str', stock: true },
+  { k: 'in', label: 'Industry', sort: 'str', stock: true },
+  { k: 'ct', label: 'Country', sort: 'str', stock: true },
+  { k: 'mc', label: 'Market Cap', cls: 'n', sort: 'num', stock: true, tip: 'Market capitalisation in USD' },
+  { k: 'px', label: 'Price', cls: 'n', sort: 'num', tip: 'Last close, in the quote currency' },
   { k: 'pf', label: '1M Perf', cls: 'n', sort: 'num', tip: 'Performance over the last month (Perf.1M)' },
   { k: 'hi', label: 'Below 52W High', cls: 'n', sort: 'num', tip: '(52-week high / close − 1) × 100' },
   { k: 's20', label: 'vs SMA20', cls: 'n', sort: 'num', tip: 'Close above the 20-day SMA, in %' },
   { k: 's200', label: 'vs SMA200', cls: 'n', sort: 'num', tip: 'Close above the 200-day SMA, in %' },
   { k: 'vol', label: 'Volume', cls: 'n', sort: 'num' },
 ];
-const ROWS = DATA.rows;
+const ALL_ROWS = DATA.rows.map(r => ({ ...r, ac: r.ac || 'stock' }));
 const $ = id => document.getElementById(id);
-const state = { key: 'pf', dir: -1, mc: 1e9, ex: '', cn: '', q: '', page: 1 };
+const state = { ac: location.hash === '#crypto' ? 'crypto' : 'stock', key: 'pf', dir: -1, mc: 1e9, ex: '', cn: '', q: '', page: 1 };
+const classRows = () => ALL_ROWS.filter(r => r.ac === state.ac);
+const visibleCols = () => COLS.filter(c => state.ac === 'stock' || !c.stock);
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const isNum = v => typeof v === 'number' && isFinite(v);
@@ -251,10 +267,11 @@ function fmtPct(v, signed) {
 
 function filtered() {
   const q = state.q.trim().toLowerCase();
-  return ROWS.filter(r =>
-    (state.mc === 0 || (isNum(r.mc) && r.mc >= state.mc)) &&
+  const stock = state.ac === 'stock';
+  return classRows().filter(r =>
+    (!stock || state.mc === 0 || (isNum(r.mc) && r.mc >= state.mc)) &&
     (!state.ex || r.ex === state.ex) &&
-    (!state.cn || r.ct === state.cn) &&
+    (!stock || !state.cn || r.ct === state.cn) &&
     (!q || r.t.toLowerCase().includes(q) || (r.co || '').toLowerCase().includes(q))
   );
 }
@@ -269,16 +286,41 @@ function sorted(list) {
 }
 
 function renderHead() {
-  $('head').innerHTML = COLS.map(c => {
+  $('head').innerHTML = visibleCols().map(c => {
     const on = state.key === c.k;
     const arr = on ? (state.dir < 0 ? '▼' : '▲') : '';
     const cls = c.cls ? ` class="${c.cls}"` : '';
     const sortAttr = c.sort ? ` data-k="${c.k}" tabindex="0"` : '';
     const aria = on ? ` aria-sort="${state.dir < 0 ? 'descending' : 'ascending'}"` : '';
     const tip = c.tip ? ` title="${esc(c.tip)}"` : '';
-    return `<th${cls}${sortAttr}${aria}${tip}>${c.label}<span class="arr">${arr}</span></th>`;
+    const label = state.ac === 'crypto' && c.cryptoLabel ? c.cryptoLabel : c.label;
+    return `<th${cls}${sortAttr}${aria}${tip}>${label}<span class="arr">${arr}</span></th>`;
   }).join('');
 }
+
+const pctCell = v => `<td class="n ${isNum(v) && v < 0 ? 'neg' : ''}">${fmtPct(v, true)}</td>`;
+const CELLS = {
+  no: (r, n) => `<td class="n dim">${n}</td>`,
+  t: r => {
+    const [exch, sym] = r.t.split(':');
+    const link = `https://www.tradingview.com/symbols/${encodeURIComponent(exch)}-${encodeURIComponent(sym)}/`;
+    return `<td><span class="exch">${esc(exch)}</span><a class="tk" href="${link}" target="_blank" rel="noopener noreferrer">${esc(sym)}</a></td>`;
+  },
+  co: r => `<td class="co" title="${esc(r.co)}">${esc(r.co)}</td>`,
+  se: r => `<td class="sec dim">${esc(r.se) || '–'}</td>`,
+  in: r => `<td class="ind dim">${esc(r.in) || '–'}</td>`,
+  ct: r => `<td class="dim">${esc(r.ct) || '–'}</td>`,
+  mc: r => `<td class="n">${fmtCap(r.mc)}</td>`,
+  px: r => `<td class="n">${fmtPx(r.px)}<span class="cur">${esc(r.cur)}</span></td>`,
+  pf: r => {
+    const w = isNum(r.pf) ? Math.min(Math.max(r.pf, 0), 150) / 150 * 100 : 0;
+    return `<td class="n pf" style="background:linear-gradient(270deg,var(--up-bar) ${w.toFixed(1)}%,transparent ${w.toFixed(1)}%)">${fmtPct(r.pf, true)}</td>`;
+  },
+  hi: r => `<td class="n">${fmtPct(r.hi, false)}</td>`,
+  s20: r => pctCell(r.s20),
+  s200: r => pctCell(r.s200),
+  vol: r => `<td class="n">${fmtInt(r.vol)}</td>`,
+};
 
 function render() {
   const list = sorted(filtered());
@@ -288,31 +330,20 @@ function render() {
   const slice = list.slice(start, start + PAGE);
 
   renderHead();
-  $('body').innerHTML = slice.length ? slice.map((r, i) => {
-    const [exch, sym] = r.t.split(':');
-    const w = isNum(r.pf) ? Math.min(Math.max(r.pf, 0), 150) / 150 * 100 : 0;
-    const link = `https://www.tradingview.com/symbols/${encodeURIComponent(exch)}-${encodeURIComponent(sym)}/`;
-    const cell = v => `<td class="n ${isNum(v) && v < 0 ? 'neg' : ''}">${fmtPct(v, true)}</td>`;
-    return `<tr>
-      <td class="n dim">${start + i + 1}</td>
-      <td><span class="exch">${esc(exch)}</span><a class="tk" href="${link}" target="_blank" rel="noopener noreferrer">${esc(sym)}</a></td>
-      <td class="co" title="${esc(r.co)}">${esc(r.co)}</td>
-      <td class="sec dim">${esc(r.se) || '–'}</td>
-      <td class="ind dim">${esc(r.in) || '–'}</td>
-      <td class="dim">${esc(r.ct) || '–'}</td>
-      <td class="n">${fmtCap(r.mc)}</td>
-      <td class="n">${fmtPx(r.px)}<span class="cur">${esc(r.cur)}</span></td>
-      <td class="n pf" style="background:linear-gradient(270deg,var(--up-bar) ${w.toFixed(1)}%,transparent ${w.toFixed(1)}%)">${fmtPct(r.pf, true)}</td>
-      <td class="n">${fmtPct(r.hi, false)}</td>
-      ${cell(r.s20)}${cell(r.s200)}
-      <td class="n">${fmtInt(r.vol)}</td>
-    </tr>`;
-  }).join('') : `<tr><td class="empty" colspan="${COLS.length}">No stocks match these filters. Lower the market cap or clear the search.</td></tr>`;
+  const cols = visibleCols();
+  const stock = state.ac === 'stock';
+  const empty = classRows().length === 0
+    ? (stock ? 'No stocks pass the screen in this run.' : 'No crypto pairs pass the screen in this run.')
+    : (stock ? 'No stocks match these filters. Lower the market cap or clear the search.'
+             : 'No crypto pairs match these filters. Clear the exchange or the search.');
+  $('body').innerHTML = slice.length
+    ? slice.map((r, i) => `<tr>${cols.map(c => CELLS[c.k](r, start + i + 1)).join('')}</tr>`).join('')
+    : `<tr><td class="empty" colspan="${cols.length}">${empty}</td></tr>`;
 
   const pf = list.map(r => r.pf).filter(isNum).sort((a, b) => a - b);
   const med = pf.length ? pf[Math.floor(pf.length / 2)] : null;
   const nEx = new Set(list.map(r => r.ex)).size;
-  $('count').innerHTML = `<b>#${list.length ? start + 1 : 0}</b> / <b>${list.length.toLocaleString('en-US')}</b> shown · ${ROWS.length.toLocaleString('en-US')} total · ${nEx} exchanges · median 1M <b>${fmtPct(med, true)}</b>`;
+  $('count').innerHTML = `<b>#${list.length ? start + 1 : 0}</b> / <b>${list.length.toLocaleString('en-US')}</b> shown · ${classRows().length.toLocaleString('en-US')} total · ${nEx} exchanges · median 1M <b>${fmtPct(med, true)}</b>`;
   $('pos').textContent = `${state.page} / ${pages}`;
   $('prev').disabled = state.page <= 1;
   $('next').disabled = state.page >= pages;
@@ -336,16 +367,9 @@ function init() {
   const when = new Date(m.generated);
   $('asof').textContent = `Data pulled ${isNaN(when) ? m.generated
     : when.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
-  const counts = {};
-  ROWS.forEach(r => counts[r.ex] = (counts[r.ex] || 0) + 1);
-  Object.keys(counts).sort((a, b) => counts[b] - counts[a]).forEach(e => {
-    const o = document.createElement('option'); o.value = e; o.textContent = `${e} (${counts[e]})`; $('ex').appendChild(o);
-  });
-  const cc = {};
-  ROWS.forEach(r => { if (r.ct) cc[r.ct] = (cc[r.ct] || 0) + 1; });
-  Object.keys(cc).sort((a, b) => cc[b] - cc[a] || a.localeCompare(b)).forEach(c => {
-    const o = document.createElement('option'); o.value = c; o.textContent = `${c} (${cc[c]})`; $('cn').appendChild(o);
-  });
+  const nOf = ac => ALL_ROWS.filter(r => r.ac === ac).length.toLocaleString('en-US');
+  $('n-stock').textContent = nOf('stock');
+  $('n-crypto').textContent = nOf('crypto');
   if (m.min_market_cap != null) {
     const sel = $('mc'); const v = String(m.min_market_cap);
     if (![...sel.options].some(o => o.value === v)) {
@@ -370,6 +394,36 @@ function init() {
   };
   $('head').addEventListener('click', e => sortBy(e.target.closest('th')));
   $('head').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sortBy(e.target.closest('th')); } });
+  document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setClass(b.dataset.ac)));
+  window.addEventListener('hashchange', () => setClass(location.hash === '#crypto' ? 'crypto' : 'stock', false));
+  setClass(state.ac, false);
+}
+
+// Filling the exchange and country menus from one asset class at a time keeps
+// crypto venues out of the stock view and the reverse.
+function fillMenu(sel, rows, field) {
+  const counts = {};
+  rows.forEach(r => { if (r[field]) counts[r[field]] = (counts[r[field]] || 0) + 1; });
+  sel.length = 1;  // keep "All"
+  Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b)).forEach(v => {
+    const o = document.createElement('option'); o.value = v; o.textContent = `${v} (${counts[v]})`; sel.appendChild(o);
+  });
+  sel.value = '';
+}
+
+function setClass(ac, updateHash = true) {
+  state.ac = ac; state.ex = ''; state.cn = ''; state.page = 1;
+  const stock = ac === 'stock';
+  if (!stock && COLS.find(c => c.k === state.key)?.stock) { state.key = 'pf'; state.dir = -1; }
+  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ac === ac)));
+  $('mc-ctl').hidden = !stock;
+  $('cn-ctl').hidden = !stock;
+  $('q').setAttribute('aria-label', stock ? 'Search ticker or company' : 'Search pair');
+  fillMenu($('ex'), classRows(), 'ex');
+  fillMenu($('cn'), classRows(), 'ct');
+  if (updateHash) {
+    try { history.replaceState(null, '', location.pathname + location.search + (stock ? '' : '#crypto')); } catch {}
+  }
   render();
 }
 init();
@@ -462,7 +516,7 @@ async function follow(t0, known = null) {
     setPhase('Publishing the page');
     if (await waitForPage(Date.now() + 4 * 60000)) {
       stopTicker(); say('Updated. Loading the new results…', 'ok');
-      location.replace(`${location.pathname}?v=${Date.now()}`);
+      location.replace(`${location.pathname}?v=${Date.now()}${location.hash}`);
     } else {
       fail('The run finished, but the page hasn\'t updated yet. Reload in a minute.', run.html_url);
     }
