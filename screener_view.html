@@ -182,10 +182,14 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
   <div class="bar">
     <div class="seg" role="group" aria-label="Asset class">
       <button type="button" id="ac-stock" data-ac="stock" aria-pressed="true">Stocks<span class="n" id="n-stock"></span></button>
+      <button type="button" id="ac-etf" data-ac="etf" aria-pressed="false">ETFs<span class="n" id="n-etf"></span></button>
       <button type="button" id="ac-crypto" data-ac="crypto" aria-pressed="false">Crypto<span class="n" id="n-crypto"></span></button>
     </div>
     <div class="count" id="count" aria-live="polite"></div>
-    <label class="ctl" for="mc" id="mc-ctl">Market cap
+    <label class="ctl" for="bar" id="bar-ctl">1M performance
+      <select id="bar"><option value="perf"></option><option value="spx">Beats SPX</option></select>
+    </label>
+    <label class="ctl" for="mc" id="mc-ctl"><span id="mc-label">Market cap</span>
       <select id="mc">
         <option value="0">All</option>
         <option value="100000000">≥ $100M</option>
@@ -222,17 +226,21 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
 <script>
 const DATA = __DATA__;
 const PAGE = 50;
-// `stock: true` columns are empty for crypto pairs, so the crypto view leaves them out
+// `only` lists the asset classes that have a column; `names` renames it for a class
 const COLS = [
   { k: 'no', label: 'No.', cls: 'n', sort: false },
   { k: 't', label: 'Ticker', sort: 'str' },
-  { k: 'co', label: 'Company', cryptoLabel: 'Pair', sort: 'str' },
-  { k: 'se', label: 'Sector', sort: 'str', stock: true },
-  { k: 'in', label: 'Industry', sort: 'str', stock: true },
-  { k: 'ct', label: 'Country', sort: 'str', stock: true },
-  { k: 'mc', label: 'Market Cap', cls: 'n', sort: 'num', stock: true, tip: 'Market capitalisation in USD' },
+  { k: 'co', label: 'Company', names: { etf: 'Fund', crypto: 'Pair' }, sort: 'str' },
+  { k: 'se', label: 'Sector', sort: 'str', only: ['stock'] },
+  { k: 'in', label: 'Industry', sort: 'str', only: ['stock'] },
+  { k: 'fo', label: 'Focus', sort: 'str', only: ['etf'] },
+  { k: 'lv', label: 'Leverage', sort: 'str', only: ['etf'], tip: 'Leveraged or inverse funds, as labelled by TradingView' },
+  { k: 'ct', label: 'Country', sort: 'str', only: ['stock', 'etf'] },
+  { k: 'mc', label: 'Market Cap', names: { etf: 'AUM' }, cls: 'n', sort: 'num', only: ['stock', 'etf'], tip: 'In USD' },
+  { k: 'er', label: 'Expense', cls: 'n', sort: 'num', only: ['etf'], tip: 'Expense ratio, % per year' },
   { k: 'px', label: 'Price', cls: 'n', sort: 'num', tip: 'Last close, in the quote currency' },
-  { k: 'pf', label: '1M Perf', cls: 'n', sort: 'num', tip: 'Performance over the last month (Perf.1M)' },
+  { k: 'pf', label: '1M Perf', cls: 'n', sort: 'num', tip: 'Performance over the last month (Perf.1M), in the quote currency' },
+  { k: 'vs', label: 'vs SPX', cls: 'n', sort: 'num', only: ['etf'], tip: '1M performance in USD minus the S&P 500\'s, in percentage points' },
   { k: 'hi', label: 'Below 52W High', cls: 'n', sort: 'num', tip: '(52-week high / close − 1) × 100' },
   { k: 's20', label: 'vs SMA20', cls: 'n', sort: 'num', tip: 'Close above the 20-day SMA, in %' },
   { k: 's200', label: 'vs SMA200', cls: 'n', sort: 'num', tip: 'Close above the 200-day SMA, in %' },
@@ -240,9 +248,18 @@ const COLS = [
 ];
 const ALL_ROWS = DATA.rows.map(r => ({ ...r, ac: r.ac || 'stock' }));
 const $ = id => document.getElementById(id);
-const state = { ac: location.hash === '#crypto' ? 'crypto' : 'stock', key: 'pf', dir: -1, mc: 1e9, ex: '', cn: '', q: '', page: 1 };
-const classRows = () => ALL_ROWS.filter(r => r.ac === state.ac);
-const visibleCols = () => COLS.filter(c => state.ac === 'stock' || !c.stock);
+const CLASSES = {
+  stock: { many: 'stocks', search: 'Search ticker or company', loosen: 'Lower the market cap or clear the search.' },
+  etf: { many: 'ETFs', search: 'Search ticker or fund', loosen: 'Lower the AUM, switch 1M performance to Beats SPX, or clear the search.' },
+  crypto: { many: 'crypto pairs', search: 'Search pair', loosen: 'Clear the exchange or the search.' },
+};
+const classFromHash = () => CLASSES[location.hash.slice(1)] ? location.hash.slice(1) : 'stock';
+const state = { ac: classFromHash(), key: 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
+// ETF rows include funds that only beat SPX, so they need the chosen 1M rule applied here
+const passesBar = (r, bar) => r.ac !== 'etf' || (bar === 'spx' ? r.vs > 0 : r.pf > DATA.meta.min_perf);
+const classRows = () => ALL_ROWS.filter(r => r.ac === state.ac && passesBar(r, state.bar));
+const hasCol = c => !c.only || c.only.includes(state.ac);
+const visibleCols = () => COLS.filter(hasCol);
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const isNum = v => typeof v === 'number' && isFinite(v);
@@ -267,11 +284,11 @@ function fmtPct(v, signed) {
 
 function filtered() {
   const q = state.q.trim().toLowerCase();
-  const stock = state.ac === 'stock';
+  const cap = state.cap[state.ac] || 0;
   return classRows().filter(r =>
-    (!stock || state.mc === 0 || (isNum(r.mc) && r.mc >= state.mc)) &&
+    (cap === 0 || (isNum(r.mc) && r.mc >= cap)) &&
     (!state.ex || r.ex === state.ex) &&
-    (!stock || !state.cn || r.ct === state.cn) &&
+    (!state.cn || r.ct === state.cn) &&
     (!q || r.t.toLowerCase().includes(q) || (r.co || '').toLowerCase().includes(q))
   );
 }
@@ -293,7 +310,7 @@ function renderHead() {
     const sortAttr = c.sort ? ` data-k="${c.k}" tabindex="0"` : '';
     const aria = on ? ` aria-sort="${state.dir < 0 ? 'descending' : 'ascending'}"` : '';
     const tip = c.tip ? ` title="${esc(c.tip)}"` : '';
-    const label = state.ac === 'crypto' && c.cryptoLabel ? c.cryptoLabel : c.label;
+    const label = c.names?.[state.ac] ?? c.label;
     return `<th${cls}${sortAttr}${aria}${tip}>${label}<span class="arr">${arr}</span></th>`;
   }).join('');
 }
@@ -314,8 +331,12 @@ const CELLS = {
   px: r => `<td class="n">${fmtPx(r.px)}<span class="cur">${esc(r.cur)}</span></td>`,
   pf: r => {
     const w = isNum(r.pf) ? Math.min(Math.max(r.pf, 0), 150) / 150 * 100 : 0;
-    return `<td class="n pf" style="background:linear-gradient(270deg,var(--up-bar) ${w.toFixed(1)}%,transparent ${w.toFixed(1)}%)">${fmtPct(r.pf, true)}</td>`;
+    return `<td class="n ${r.pf < 0 ? 'neg' : 'pf'}" style="background:linear-gradient(270deg,var(--up-bar) ${w.toFixed(1)}%,transparent ${w.toFixed(1)}%)">${fmtPct(r.pf, true)}</td>`;
   },
+  fo: r => `<td class="sec dim">${esc(r.fo) || '–'}</td>`,
+  lv: r => `<td class="${r.lv ? '' : 'dim'}">${esc(r.lv) || '–'}</td>`,
+  er: r => `<td class="n dim">${fmtPct(r.er, false)}</td>`,
+  vs: r => pctCell(r.vs),
   hi: r => `<td class="n">${fmtPct(r.hi, false)}</td>`,
   s20: r => pctCell(r.s20),
   s200: r => pctCell(r.s200),
@@ -331,11 +352,10 @@ function render() {
 
   renderHead();
   const cols = visibleCols();
-  const stock = state.ac === 'stock';
+  const { many, loosen } = CLASSES[state.ac];
   const empty = classRows().length === 0
-    ? (stock ? 'No stocks pass the screen in this run.' : 'No crypto pairs pass the screen in this run.')
-    : (stock ? 'No stocks match these filters. Lower the market cap or clear the search.'
-             : 'No crypto pairs match these filters. Clear the exchange or the search.');
+    ? `No ${many} pass the screen in this run.` : `No ${many} match these filters. ${loosen}`;
+  renderRules();
   $('body').innerHTML = slice.length
     ? slice.map((r, i) => `<tr>${cols.map(c => CELLS[c.k](r, start + i + 1)).join('')}</tr>`).join('')
     : `<tr><td class="empty" colspan="${cols.length}">${empty}</td></tr>`;
@@ -360,25 +380,34 @@ function render() {
   $('pager').innerHTML = html;
 }
 
+function renderRules() {
+  const m = DATA.meta;
+  const beats = state.ac === 'etf' && state.bar === 'spx';
+  const spx = state.ac === 'etf' && isNum(m.spx_1m) ? ` (SPX <b>${fmtPct(m.spx_1m, true)}</b>)` : '';
+  $('rules').innerHTML =
+    `Within <b>${m.max_below_high}%</b> of 52-week high · 1M performance ${beats ? 'in USD beats <b>SPX</b>' : `&gt; <b>${m.min_perf}%</b>`}${spx} · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · close &gt; <b>SMA20</b> and <b>SMA200</b>`;
+}
+
 function init() {
   const m = DATA.meta;
-  $('rules').innerHTML =
-    `Within <b>${m.max_below_high}%</b> of 52-week high · 1M performance &gt; <b>${m.min_perf}%</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · close &gt; <b>SMA20</b> and <b>SMA200</b>`;
   const when = new Date(m.generated);
   $('asof').textContent = `Data pulled ${isNaN(when) ? m.generated
     : when.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
-  const nOf = ac => ALL_ROWS.filter(r => r.ac === ac).length.toLocaleString('en-US');
-  $('n-stock').textContent = nOf('stock');
-  $('n-crypto').textContent = nOf('crypto');
+  $('bar').options[0].textContent = `> ${m.min_perf}%`;
+  $('bar').options[1].disabled = !isNum(m.spx_1m);
+  Object.keys(CLASSES).forEach(ac => {
+    $(`n-${ac}`).textContent = ALL_ROWS.filter(r => r.ac === ac && passesBar(r, 'perf')).length.toLocaleString('en-US');
+  });
   if (m.min_market_cap != null) {
     const sel = $('mc'); const v = String(m.min_market_cap);
     if (![...sel.options].some(o => o.value === v)) {
       const o = document.createElement('option'); o.value = v; o.textContent = `≥ $${fmtCap(m.min_market_cap)}`; sel.appendChild(o);
     }
-    sel.value = v; state.mc = m.min_market_cap;
+    state.cap.stock = m.min_market_cap;
   }
 
-  $('mc').addEventListener('change', e => { state.mc = +e.target.value; state.page = 1; render(); });
+  $('mc').addEventListener('change', e => { state.cap[state.ac] = +e.target.value; state.page = 1; render(); });
+  $('bar').addEventListener('change', e => { state.bar = e.target.value; setClass(state.ac, false); });
   $('ex').addEventListener('change', e => { state.ex = e.target.value; state.page = 1; render(); });
   $('cn').addEventListener('change', e => { state.cn = e.target.value; state.page = 1; render(); });
   $('q').addEventListener('input', e => { state.q = e.target.value; state.page = 1; render(); });
@@ -395,7 +424,7 @@ function init() {
   $('head').addEventListener('click', e => sortBy(e.target.closest('th')));
   $('head').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sortBy(e.target.closest('th')); } });
   document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setClass(b.dataset.ac)));
-  window.addEventListener('hashchange', () => setClass(location.hash === '#crypto' ? 'crypto' : 'stock', false));
+  window.addEventListener('hashchange', () => setClass(classFromHash(), false));
   setClass(state.ac, false);
 }
 
@@ -413,16 +442,17 @@ function fillMenu(sel, rows, field) {
 
 function setClass(ac, updateHash = true) {
   state.ac = ac; state.ex = ''; state.cn = ''; state.page = 1;
-  const stock = ac === 'stock';
-  if (!stock && COLS.find(c => c.k === state.key)?.stock) { state.key = 'pf'; state.dir = -1; }
+  if (!hasCol(COLS.find(c => c.k === state.key))) { state.key = 'pf'; state.dir = -1; }
   document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ac === ac)));
-  $('mc-ctl').hidden = !stock;
-  $('cn-ctl').hidden = !stock;
-  $('q').setAttribute('aria-label', stock ? 'Search ticker or company' : 'Search pair');
+  $('bar-ctl').hidden = ac !== 'etf';
+  $('mc-ctl').hidden = $('cn-ctl').hidden = ac === 'crypto';
+  $('mc-label').textContent = ac === 'etf' ? 'AUM' : 'Market cap';
+  if (ac !== 'crypto') $('mc').value = String(state.cap[ac]);
+  $('q').setAttribute('aria-label', CLASSES[ac].search);
   fillMenu($('ex'), classRows(), 'ex');
   fillMenu($('cn'), classRows(), 'ct');
   if (updateHash) {
-    try { history.replaceState(null, '', location.pathname + location.search + (stock ? '' : '#crypto')); } catch {}
+    try { history.replaceState(null, '', location.pathname + location.search + (ac === 'stock' ? '' : `#${ac}`)); } catch {}
   }
   render();
 }

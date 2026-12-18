@@ -3,10 +3,15 @@
 Reproduce a TradingView stock screen over the *global* equity universe using
 TradingView's free, public scanner endpoint. No paid TradingView plan required.
 
-The same five filters are also run over crypto pairs (spot and perpetual swaps) as a
-separate asset class. Each output row carries `asset_class` ("stock" or "crypto");
-the HTML view opens on stocks and has a switch for crypto. ETFs, futures and indices
-are in neither set.
+The same five filters are also run over ETFs and over crypto pairs (spot and perpetual
+swaps) as separate asset classes. Each output row carries `asset_class` ("stock", "etf"
+or "crypto"); the HTML view opens on stocks and has a switch for the others. Futures and
+indices are in none of them.
+
+ETFs are also compared with the S&P 500. `vs_spx_1m` is the ETF's 1-month performance
+converted to USD, minus SPX's, in percentage points. The conversion matters: an S&P 500
+tracker priced in pounds seems to beat SPX whenever the pound falls. The HTML view can
+swap filter 2 for "beats SPX" on ETFs; the CSV always applies filter 2 as written.
 
 Filters (a row must pass ALL five):
   1. Price within 10% of its 52-week high: (price_52_week_high / close) - 1
@@ -79,7 +84,18 @@ FIELDS = [
     "industry",
     "country",
     "currency",
+    # ETFs only; aum is in USD
+    "aum",
+    "expense_ratio",
+    "focus.tr",
+    "leveraged_flag",
+    "leverage_ratio",
 ]
+
+SCAN_URL = "https://scanner.tradingview.com/global/scan"
+BENCHMARK = "SP:SPX"
+# Currencies quoted in hundredths (pence, agorot, cents) move with their parent currency
+MINOR_UNITS = {"GBX": "GBP", "ILA": "ILS", "ZAC": "ZAR"}
 
 VIEW_TEMPLATE = Path(__file__).with_name("screener_view.html")
 
@@ -125,14 +141,18 @@ CRYPTO_TYPES = {
         _expr("type", "in_range", ["spot", "swap"]),  # tradable pairs and perpetuals, not indices
     ],
 }
-ASSET_CLASSES = {"stock": STOCK_TYPES, "crypto": CRYPTO_TYPES}
+ETF_TYPES = {"operator": "and", "operands": [_expr("typespecs", "has", ["etf"])]}
+ASSET_CLASSES = {"stock": STOCK_TYPES, "etf": ETF_TYPES, "crypto": CRYPTO_TYPES}
 
 
-def build_payload(offset: int, types: dict) -> dict:
+def build_payload(offset: int, asset_class: str) -> dict:
     """Build a request for TradingView's public global scanner endpoint."""
+    momentum = [{"left": "Perf.1M", "operation": "greater", "right": MIN_1M_PERF_PCT}]
+    if asset_class == "etf":
+        momentum = []  # applied in apply_client_side_filters, which also keeps SPX beaters
     return {
         "markets": [],
-        "filter2": types,
+        "filter2": ASSET_CLASSES[asset_class],
         "symbols": {"query": {"types": []}, "tickers": []},
         "options": {"lang": "en"},
         "columns": FIELDS,
@@ -146,7 +166,7 @@ def build_payload(offset: int, types: dict) -> dict:
                     1.0 + MAX_PCT_BELOW_52W_HIGH,
                 ],
             },
-            {"left": "Perf.1M", "operation": "greater", "right": MIN_1M_PERF_PCT},
+            *momentum,
             {"left": "volume", "operation": "greater", "right": MIN_VOLUME},
         ],
         "sort": {"sortBy": "Perf.1M", "sortOrder": "desc"},
@@ -158,22 +178,53 @@ def fetch_all() -> tuple[int, pd.DataFrame]:
     """Fetch every asset class and tag each row with its `asset_class`."""
     total = 0
     frames: list[pd.DataFrame] = []
-    for asset_class, types in ASSET_CLASSES.items():
-        count, df = fetch_class(types)
+    for asset_class in ASSET_CLASSES:
+        count, df = fetch_class(asset_class)
         total += count
         frames.append(df.assign(asset_class=asset_class))
     return total, pd.concat(frames, ignore_index=True)
 
 
-def fetch_class(types: dict) -> tuple[int, pd.DataFrame]:
+def fetch_perf_1m(tickers: list[str]) -> dict[str, float]:
+    """1-month performance, in percent, for specific tickers."""
+    response = requests.post(
+        SCAN_URL,
+        json={"markets": [], "symbols": {"tickers": tickers}, "columns": ["Perf.1M"],
+              "range": [0, len(tickers)]},
+        headers={"User-Agent": "Mozilla/5.0"},
+        timeout=30,
+    )
+    response.raise_for_status()
+    rows = response.json().get("data") or []
+    return {row["s"]: row["d"][0] for row in rows if row["d"][0] is not None}
+
+
+def add_vs_spx(df: pd.DataFrame) -> tuple[float | None, pd.DataFrame]:
+    """Add `vs_spx_1m` to ETF rows: 1-month performance in USD minus SPX's, in points."""
+    etf = df["asset_class"] == "etf"
+    currency = df.loc[etf, "currency"].replace(MINOR_UNITS)
+    pairs = {c: f"FX_IDC:{c}USD" for c in currency.dropna().unique() if c != "USD"}
+    perf = fetch_perf_1m([BENCHMARK, *pairs.values()])
+    spx = perf.get(BENCHMARK)
+    if spx is None:
+        print("  warning: no SPX data, so ETFs can't be compared with it", file=sys.stderr)
+        return None, df.assign(vs_spx_1m=float("nan"))
+
+    fx = {"USD": 0.0, **{c: perf[pair] for c, pair in pairs.items() if pair in perf}}
+    local = df.loc[etf, "Perf.1M"].astype(float)
+    in_usd = ((1 + local / 100) * (1 + currency.map(fx).astype(float) / 100) - 1) * 100
+    return spx, df.assign(vs_spx_1m=in_usd - spx)  # other rows, and unknown currencies, get NaN
+
+
+def fetch_class(asset_class: str) -> tuple[int, pd.DataFrame]:
     """Page through the entire server-side result set for one asset class."""
     offset = 0
     frames: list[pd.DataFrame] = []
     total = 0
     while True:
         response = requests.post(
-            "https://scanner.tradingview.com/global/scan",
-            json=build_payload(offset, types),
+            SCAN_URL,
+            json=build_payload(offset, asset_class),
             headers={"User-Agent": "Mozilla/5.0"},
             timeout=30,
         )
@@ -206,7 +257,11 @@ def apply_client_side_filters(df: pd.DataFrame, min_market_cap: float | None) ->
     if REQUIRE_ABOVE_SMA200:
         df = df[df["close"] > df["SMA200"]]
 
-    # Optional microcap cut, stocks only (crypto pairs have no market cap).
+    # Filter 2 for ETFs, which arrive without it. ETFs that beat SPX are kept too, for
+    # the HTML view's "beats SPX" setting; main() leaves them out of the CSV.
+    df = df[(df["Perf.1M"] > MIN_1M_PERF_PCT) | (df["vs_spx_1m"] > 0)]
+
+    # Optional microcap cut, stocks only (ETFs and crypto pairs have no market cap).
     # market_cap_basic is in USD. A stock with no market cap cannot be shown to
     # clear the bar, so it is dropped.
     if min_market_cap is not None:
@@ -234,16 +289,20 @@ def to_output(df: pd.DataFrame) -> pd.DataFrame:
             "SMA20": df["SMA20"],
             "SMA200": df["SMA200"],
             "asset_class": df["asset_class"],
+            "aum": df["aum"],
+            "vs_spx_1m": df["vs_spx_1m"],
         }
     )
-    # stocks first, then crypto; each by 1M performance, best first
-    out["_order"] = (out["asset_class"] != "stock").astype(int)
+    # stocks, then ETFs, then crypto; each by 1M performance, best first
+    out["_order"] = out["asset_class"].map(list(ASSET_CLASSES).index)
     out = out.sort_values(["_order", "Perf.1M"], ascending=[True, False]).drop(columns="_order")
     return out.reset_index(drop=True)
 
 
-def render_html(df: pd.DataFrame, min_market_cap: float | None) -> str:
+def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | None) -> str:
     """Self-contained dark/light table view of the screen (50 rows per page, sortable, filterable)."""
+    geared = df["leveraged_flag"].isin(["Leveraged", "Inverse"])
+    gearing = (df["leveraged_flag"].fillna("") + " " + df["leverage_ratio"].fillna("")).str.strip()
     view = pd.DataFrame(
         {
             "t": df["ticker"],
@@ -252,7 +311,7 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None) -> str:
             "se": df["sector"],
             "in": df["industry"],
             "ct": df["country"],
-            "mc": df["market_cap_basic"],
+            "mc": df["market_cap_basic"].where(df["asset_class"] != "etf", df["aum"]),
             "px": df["close"],
             "cur": df["currency"],
             "pf": df["Perf.1M"],
@@ -261,6 +320,10 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None) -> str:
             "s200": (df["close"] / df["SMA200"] - 1.0) * 100.0,
             "vol": df["volume"],
             "ac": df["asset_class"],
+            "fo": df["focus.tr"],
+            "lv": gearing.where(geared, None),
+            "er": df["expense_ratio"],
+            "vs": df["vs_spx_1m"],
         }
     ).sort_values("pf", ascending=False)
     meta = {
@@ -268,6 +331,7 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None) -> str:
         "min_perf": MIN_1M_PERF_PCT,
         "min_volume": MIN_VOLUME,
         "min_market_cap": min_market_cap if min_market_cap is not None else 1e9,
+        "spx_1m": spx,
         # UTC with a Z suffix; the page shows it in the viewer's own time zone
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         # Set by GitHub Actions. The page shows its Run button only when these are present,
@@ -313,26 +377,28 @@ def main() -> int:
     print("Querying TradingView global scanner (server-side: 52w-high, Perf.1M, volume)...", file=sys.stderr)
     total, raw = fetch_all()
     print(f"  server-side matches: {total}  (fetched {len(raw)} rows)", file=sys.stderr)
+    spx, raw = add_vs_spx(raw)
 
     filtered = apply_client_side_filters(raw, args.min_market_cap)
-    out = to_output(filtered)
+    out = to_output(filtered[filtered["Perf.1M"] > MIN_1M_PERF_PCT])
 
     out.to_csv(args.out, index=False)
     if args.html:
         # the HTML view always gets the full screen result so its market-cap filter can widen again
         full = apply_client_side_filters(raw, None)
-        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap)))
+        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx)))
         print(f"wrote {args.html}", file=sys.stderr)
 
     stocks = out[out["asset_class"] == "stock"]
-    crypto = out[out["asset_class"] == "crypto"]
-    print(f"\n{len(stocks)} stocks and {len(crypto)} crypto pairs passed all five filters"
+    counts = out["asset_class"].value_counts()
+    print(f"\n{len(stocks)} stocks, {counts.get('etf', 0)} ETFs and {counts.get('crypto', 0)} crypto pairs "
+          "passed all five filters"
           + (f" (min market cap {args.min_market_cap:g}, stocks only)" if args.min_market_cap else "")
           + f" -> wrote {args.out}\n")
 
     with pd.option_context("display.width", 200, "display.max_columns", 20,
                            "display.float_format", lambda v: f"{v:,.4g}"):
-        print(stocks.head(20).drop(columns="asset_class").to_string(index=False))
+        print(stocks.head(20).drop(columns=["asset_class", "aum", "vs_spx_1m"]).to_string(index=False))
 
     return 0
 
