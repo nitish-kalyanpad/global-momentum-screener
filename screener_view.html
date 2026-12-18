@@ -79,6 +79,18 @@ thead th {
 thead th:hover { color: var(--fg); }
 thead th[aria-sort] { color: var(--fg); }
 thead th .arr { display: inline-block; width: 10px; color: var(--link); }
+/* Column adjusters. The table sizes itself until one is used, then `.sized` holds every column's width. */
+thead th { position: relative; }
+.rz { position: absolute; z-index: 1; top: 0; bottom: 0; right: -6px; width: 12px; cursor: col-resize; touch-action: none; }
+.rz::after { content: ""; position: absolute; left: 5px; top: 8px; bottom: 8px; width: 1px; background: var(--muted); opacity: 0.45; }
+.rz:hover::after, .rz.on::after { left: 4px; width: 3px; top: 0; bottom: 0; background: var(--link); opacity: 1; }
+th:last-child .rz { right: 0; }
+@media (pointer: coarse) { .rz { right: -11px; width: 22px; } .rz::after { left: 10px; } .rz:hover::after, .rz.on::after { left: 9px; } }
+table.sized { table-layout: fixed; }
+table.sized td, table.sized .lb { overflow: hidden; text-overflow: ellipsis; }
+table.sized .lb { display: block; }
+table.sized td, table.fit td { max-width: none; }
+table.fit { width: auto; }
 tbody tr:nth-child(even) { background: var(--row-alt); }
 tbody tr:hover { background: var(--row-hover); }
 .n { text-align: right; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
@@ -214,7 +226,8 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
   </div>
 
   <div class="tablebox">
-    <table>
+    <table id="table">
+      <colgroup id="cols"></colgroup>
       <thead><tr id="head"></tr></thead>
       <tbody id="body"></tbody>
     </table>
@@ -311,8 +324,90 @@ function renderHead() {
     const aria = on ? ` aria-sort="${state.dir < 0 ? 'descending' : 'ascending'}"` : '';
     const tip = c.tip ? ` title="${esc(c.tip)}"` : '';
     const label = c.names?.[state.ac] ?? c.label;
-    return `<th${cls}${sortAttr}${aria}${tip}>${label}<span class="arr">${arr}</span></th>`;
+    return `<th${cls}${sortAttr}${aria}${tip}><span class="lb">${label}<span class="arr">${arr}</span></span><span class="rz" aria-hidden="true"></span></th>`;
   }).join('');
+  applyWidths();
+}
+
+// ---- Column widths: drag a header divider, double-click it to fit, or Shift+arrow on a header ----
+// Saved per asset class in this browser. A class with nothing saved uses the automatic layout.
+const WIDTHS_KEY = 'col-widths', MIN_W = 44, MAX_W = 900;
+const clampW = w => Math.ceil(Math.min(MAX_W, Math.max(MIN_W, w)));
+const widths = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(WIDTHS_KEY));
+    return v && typeof v === 'object' ? v : {};
+  } catch { return {}; }
+})();
+const saveWidths = () => { try { localStorage.setItem(WIDTHS_KEY, JSON.stringify(widths)); } catch {} };
+
+function applyWidths() {
+  const saved = widths[state.ac], table = $('table');
+  table.classList.toggle('sized', !!saved);
+  if (!saved) { $('cols').innerHTML = ''; table.style.width = ''; return; }
+  // 110 covers a column added to the page after the widths were saved
+  const px = visibleCols().map(c => isNum(saved[c.k]) ? clampW(saved[c.k]) : 110);
+  $('cols').innerHTML = px.map(w => `<col style="width:${w}px">`).join('');
+  table.style.width = `${px.reduce((a, b) => a + b, 0)}px`;
+}
+function setWidth(i, w) {
+  if (!widths[state.ac]) {  // first change: keep the other columns where they are now
+    const ths = [...$('head').children];
+    widths[state.ac] = Object.fromEntries(visibleCols().map((c, j) => [c.k, clampW(ths[j].getBoundingClientRect().width)]));
+  }
+  widths[state.ac][visibleCols()[i].k] = clampW(w);
+  applyWidths();
+}
+function fitWidth(i) {
+  const table = $('table'), cols = $('cols').innerHTML, width = table.style.width;
+  table.classList.remove('sized'); table.classList.add('fit');
+  $('cols').innerHTML = ''; table.style.width = '';
+  const natural = Math.ceil($('head').children[i].getBoundingClientRect().width);
+  table.classList.remove('fit');
+  $('cols').innerHTML = cols; table.style.width = width; table.classList.toggle('sized', !!widths[state.ac]);
+  setWidth(i, natural);
+}
+
+let resized = false;  // swallows the click that ends a drag, which would otherwise sort
+function bindResize() {
+  const head = $('head');
+  let lastTap = { i: -1, t: 0 };
+  head.addEventListener('pointerdown', e => {
+    const grip = e.target.closest('.rz');
+    if (!grip || e.button !== 0) return;
+    e.preventDefault();
+    const th = grip.parentElement, i = [...head.children].indexOf(th);
+    const x0 = e.clientX, w0 = th.getBoundingClientRect().width;
+    let moved = false;
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add('on');
+    const move = ev => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      moved = true;
+      setWidth(i, w0 + ev.clientX - x0);
+    };
+    const end = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
+      grip.classList.remove('on');
+      resized = true; setTimeout(() => { resized = false; }, 0);
+      const now = Date.now();
+      if (moved) saveWidths();
+      else if (lastTap.i === i && now - lastTap.t < 400) { fitWidth(i); saveWidths(); }
+      lastTap = { i: moved ? -1 : i, t: now };
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  });
+  head.addEventListener('keydown', e => {
+    const th = e.target.closest('th');
+    if (!th || !e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    e.preventDefault();
+    setWidth([...head.children].indexOf(th), th.getBoundingClientRect().width + (e.key === 'ArrowRight' ? 16 : -16));
+    saveWidths();
+  });
 }
 
 const pctCell = v => `<td class="n ${isNum(v) && v < 0 ? 'neg' : ''}">${fmtPct(v, true)}</td>`;
@@ -421,7 +516,8 @@ function init() {
     if (state.key === k) state.dir *= -1; else { state.key = k; state.dir = c.sort === 'num' ? -1 : 1; }
     state.page = 1; render();
   };
-  $('head').addEventListener('click', e => sortBy(e.target.closest('th')));
+  bindResize();
+  $('head').addEventListener('click', e => { if (!resized && !e.target.closest('.rz')) sortBy(e.target.closest('th')); });
   $('head').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sortBy(e.target.closest('th')); } });
   document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setClass(b.dataset.ac)));
   window.addEventListener('hashchange', () => setClass(classFromHash(), false));

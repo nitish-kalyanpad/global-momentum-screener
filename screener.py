@@ -41,6 +41,7 @@ Tune any threshold via the named constants below.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import sys
@@ -344,10 +345,21 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | Non
     return VIEW_TEMPLATE.read_text().replace("__DATA__", payload)
 
 
+def icon_links() -> str:
+    """Browser-tab icon, inlined so the page stays one file. The PNG is for browsers without SVG icons."""
+    links = []
+    for name, mime, sizes in (("favicon.png", "image/png", "64x64"), ("favicon.svg", "image/svg+xml", "any")):
+        data = base64.b64encode(Path(__file__).with_name(name).read_bytes()).decode()
+        links.append(f'<link rel="icon" type="{mime}" sizes="{sizes}" href="data:{mime};base64,{data}">\n')
+    return "".join(links)
+
+
 def wrap_page(fragment: str) -> str:
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">\n</head>\n<body>\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        + icon_links()
+        + "</head>\n<body>\n"
         + fragment
         + "\n</body>\n</html>\n"
     )
