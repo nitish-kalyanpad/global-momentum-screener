@@ -300,7 +300,66 @@ def to_output(df: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
-def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | None) -> str:
+def page_meta(page: str, links: list[dict] | None) -> dict:
+    """Fields every page carries."""
+    return {
+        "page": page,
+        "pages": links,
+        "min_volume": MIN_VOLUME,
+        # UTC with a Z suffix; the page shows it in the viewer's own time zone
+        "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        # Set by GitHub Actions. The page shows its Run button only when these are present,
+        # so local copies and the Claude artifact (which can't reach GitHub) don't get one.
+        "repo": os.environ.get("GITHUB_REPOSITORY"),
+        "ref": os.environ.get("GITHUB_REF_NAME") or "main",
+    }
+
+
+def fill_template(meta: dict, view: pd.DataFrame) -> str:
+    payload = '{"meta": %s, "rows": %s}' % (json.dumps(meta), view.to_json(orient="records"))
+    payload = payload.replace("</", "<\\/")  # keep the JSON from closing the <script> tag
+    return VIEW_TEMPLATE.read_text().replace("__DATA__", payload)
+
+
+def render_vstop_html(flips: pd.DataFrame, info: dict, links: list[dict] | None) -> str:
+    """The weekly VStop page: stocks whose weekly Volatility Stop just turned up."""
+    if flips.empty:
+        view = pd.DataFrame()
+    else:
+        view = pd.DataFrame(
+            {
+                "t": flips["ticker"],
+                "ex": flips["exchange"],
+                "co": flips["description"].fillna(flips["name"]),
+                "se": flips["sector"],
+                "in": flips["industry"],
+                "ct": flips["country"],
+                "mc": flips["market_cap_basic"],
+                "px": flips["last_close"],
+                "cur": flips["currency"],
+                "pf": flips["Perf.1M"],
+                "vol": flips["volume"],
+                "ac": "stock",
+                "wk": flips["week"],
+                "vst": flips["vstop"],
+                "vsd": flips["vs_vstop"],
+                "fw": flips["flip_week_pct"],
+                "wb": flips["weeks_below"],
+                "dq": flips["matches_tv"].map({True: "OK", False: "Check"}),
+                "dqg": flips["atr_gap"],
+            }
+        ).sort_values("mc", ascending=False)
+    meta = {
+        **page_meta("vstop", links),
+        "title": "Weekly VStop Turned Up",
+        "min_market_cap": info["min_market_cap"],
+        "vstop": info,
+    }
+    return fill_template(meta, view)
+
+
+def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | None,
+                links: list[dict] | None = None) -> str:
     """Self-contained dark/light table view of the screen (50 rows per page, sortable, filterable)."""
     geared = df["leveraged_flag"].isin(["Leveraged", "Inverse"])
     gearing = (df["leveraged_flag"].fillna("") + " " + df["leverage_ratio"].fillna("")).str.strip()
@@ -328,21 +387,13 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | Non
         }
     ).sort_values("pf", ascending=False)
     meta = {
+        **page_meta("momentum", links),
         "max_below_high": MAX_PCT_BELOW_52W_HIGH * 100,
         "min_perf": MIN_1M_PERF_PCT,
-        "min_volume": MIN_VOLUME,
         "min_market_cap": min_market_cap if min_market_cap is not None else 1e9,
         "spx_1m": spx,
-        # UTC with a Z suffix; the page shows it in the viewer's own time zone
-        "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        # Set by GitHub Actions. The page shows its Run button only when these are present,
-        # so local copies and the Claude artifact (which can't reach GitHub) don't get one.
-        "repo": os.environ.get("GITHUB_REPOSITORY"),
-        "ref": os.environ.get("GITHUB_REF_NAME") or "main",
     }
-    payload = '{"meta": %s, "rows": %s}' % (json.dumps(meta), view.to_json(orient="records"))
-    payload = payload.replace("</", "<\\/")  # keep the JSON from closing the <script> tag
-    return VIEW_TEMPLATE.read_text().replace("__DATA__", payload)
+    return fill_template(meta, view)
 
 
 def icon_links() -> str:
@@ -365,6 +416,21 @@ def wrap_page(fragment: str) -> str:
     )
 
 
+def write_vstop_page(path: str, links: list[dict] | None) -> None:
+    """A failure here (Yahoo down or refusing) still leaves a page saying nothing was checked."""
+    import vstop
+
+    try:
+        flips, info = vstop.run(SCAN_URL, STOCK_TYPES)
+    except Exception as exc:  # noqa: BLE001 - the momentum page must still be published
+        print(f"warning: VStop page has no data: {exc!r}", file=sys.stderr)
+        flips = pd.DataFrame()
+        info = {"universe": 0, "checked": 0, "min_market_cap": vstop.VSTOP_MIN_MARKET_CAP,
+                "length": vstop.VSTOP_LENGTH, "multiplier": vstop.VSTOP_MULTIPLIER}
+    Path(path).write_text(wrap_page(render_vstop_html(flips, info, links)))
+    print(f"wrote {path}", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -384,7 +450,20 @@ def main() -> int:
         "market-cap filter (default $1B, or --min-market-cap) that you can change in the page; "
         "the CSV is never affected by it.",
     )
+    parser.add_argument(
+        "--vstop-html",
+        default="vstop.html",
+        metavar="PATH",
+        help="Also write the weekly VStop page (default: vstop.html; pass an empty string to skip). "
+        "It needs yfinance and takes a few minutes.",
+    )
     args = parser.parse_args()
+    links = None
+    if args.html and args.vstop_html:
+        links = [
+            {"id": "momentum", "label": "Momentum", "href": Path(args.html).name},
+            {"id": "vstop", "label": "Weekly VStop", "href": Path(args.vstop_html).name},
+        ]
 
     print("Querying TradingView global scanner (server-side: 52w-high, Perf.1M, volume)...", file=sys.stderr)
     total, raw = fetch_all()
@@ -398,8 +477,11 @@ def main() -> int:
     if args.html:
         # the HTML view always gets the full screen result so its market-cap filter can widen again
         full = apply_client_side_filters(raw, None)
-        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx)))
+        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx, links)))
         print(f"wrote {args.html}", file=sys.stderr)
+
+    if args.vstop_html:
+        write_vstop_page(args.vstop_html, links)
 
     stocks = out[out["asset_class"] == "stock"]
     counts = out["asset_class"].value_counts()

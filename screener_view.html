@@ -53,6 +53,10 @@ body {
 .rules { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .rules b { color: var(--fg); font-weight: 500; font-family: var(--font-num); }
 .asof { color: var(--muted); font-size: 12px; font-family: var(--font-num); }
+.pages { display: flex; gap: 14px; margin: 0 0 6px; font-size: 12px; }
+.pages a { color: var(--muted); text-decoration: none; padding-bottom: 2px; border-bottom: 2px solid transparent; }
+.pages a:hover { color: var(--fg); }
+.pages a[aria-current="page"] { color: var(--fg); font-weight: 600; border-bottom-color: var(--link); }
 
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bar .count { font-family: var(--font-num); color: var(--muted); margin-right: auto; min-width: 0; }
@@ -156,7 +160,8 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
 <div class="wrap">
   <div class="top">
     <div>
-      <h1>Global Momentum Screen</h1>
+      <nav class="pages" id="pages" aria-label="Screens" hidden></nav>
+      <h1 id="title">Global Momentum Screen</h1>
       <p class="rules" id="rules"></p>
     </div>
     <div class="runbox">
@@ -173,7 +178,7 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
       <h2 id="setup-h">Run the screen from this page</h2>
       <button type="button" id="setup-close" aria-label="Close">×</button>
     </div>
-    <p>One tap starts a fresh run on GitHub, and the page reloads with the new results about a minute later.
+    <p>One tap starts a fresh run on GitHub, and the page reloads with the new results a few minutes later.
       For that, this browser needs a GitHub token that is allowed to run this repository's workflow.</p>
     <ol>
       <li>Open <a id="tok-new" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub's new fine-grained token page</a> and give the token a name and an expiration date.</li>
@@ -192,10 +197,14 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
   </section>
 
   <div class="bar">
-    <div class="seg" role="group" aria-label="Asset class">
+    <div class="seg" id="acseg" role="group" aria-label="Asset class">
       <button type="button" id="ac-stock" data-ac="stock" aria-pressed="true">Stocks<span class="n" id="n-stock"></span></button>
       <button type="button" id="ac-etf" data-ac="etf" aria-pressed="false">ETFs<span class="n" id="n-etf"></span></button>
       <button type="button" id="ac-crypto" data-ac="crypto" aria-pressed="false">Crypto<span class="n" id="n-crypto"></span></button>
+    </div>
+    <div class="seg" id="wkseg" role="group" aria-label="Week the VStop turned up" hidden>
+      <button type="button" data-wk="done" aria-pressed="true">Last week<span class="n" id="n-done"></span></button>
+      <button type="button" data-wk="live" aria-pressed="false">This week so far<span class="n" id="n-live"></span></button>
     </div>
     <div class="count" id="count" aria-live="polite"></div>
     <label class="ctl" for="bar" id="bar-ctl">1M performance
@@ -239,7 +248,9 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
 <script>
 const DATA = __DATA__;
 const PAGE = 50;
-// `only` lists the asset classes that have a column; `names` renames it for a class
+// `only` lists the asset classes that have a column; `names` renames it for a class;
+// `pg` limits a column to one page ('momentum' or 'vstop')
+const PAGE_ID = DATA.meta.page || 'momentum';
 const COLS = [
   { k: 'no', label: 'No.', cls: 'n', sort: false },
   { k: 't', label: 'Ticker', sort: 'str' },
@@ -252,11 +263,16 @@ const COLS = [
   { k: 'mc', label: 'Market Cap', names: { etf: 'AUM' }, cls: 'n', sort: 'num', only: ['stock', 'etf'], tip: 'In USD' },
   { k: 'er', label: 'Expense', cls: 'n', sort: 'num', only: ['etf'], tip: 'Expense ratio, % per year' },
   { k: 'px', label: 'Price', cls: 'n', sort: 'num', tip: 'Last close, in the quote currency' },
+  { k: 'vst', label: 'VStop', cls: 'n', sort: 'num', pg: 'vstop', tip: 'Weekly Volatility Stop level now, in the quote currency' },
+  { k: 'vsd', label: 'vs VStop', cls: 'n', sort: 'num', pg: 'vstop', tip: 'Latest close above the stop, in %. Negative means it has turned down again' },
+  { k: 'fw', label: 'Flip Week', cls: 'n', sort: 'num', pg: 'vstop', tip: 'Change in the week the stop turned up, in %' },
+  { k: 'wb', label: 'Weeks Down', cls: 'n', sort: 'num', pg: 'vstop', tip: 'How many weeks the stop had been pointing down before it turned up' },
+  { k: 'dq', label: 'Data', sort: 'str', pg: 'vstop', tip: 'OK: the weekly history behind this stop matches TradingView (ATR within 3%). Check: Yahoo\'s history differs, so the stop may not match TradingView\'s chart' },
   { k: 'pf', label: '1M Perf', cls: 'n', sort: 'num', tip: 'Performance over the last month (Perf.1M), in the quote currency' },
   { k: 'vs', label: 'vs SPX', cls: 'n', sort: 'num', only: ['etf'], tip: '1M performance in USD minus the S&P 500\'s, in percentage points' },
-  { k: 'hi', label: 'Below 52W High', cls: 'n', sort: 'num', tip: '(52-week high / close − 1) × 100' },
-  { k: 's20', label: 'vs SMA20', cls: 'n', sort: 'num', tip: 'Close above the 20-day SMA, in %' },
-  { k: 's200', label: 'vs SMA200', cls: 'n', sort: 'num', tip: 'Close above the 200-day SMA, in %' },
+  { k: 'hi', pg: 'momentum', label: 'Below 52W High', cls: 'n', sort: 'num', tip: '(52-week high / close − 1) × 100' },
+  { k: 's20', pg: 'momentum', label: 'vs SMA20', cls: 'n', sort: 'num', tip: 'Close above the 20-day SMA, in %' },
+  { k: 's200', pg: 'momentum', label: 'vs SMA200', cls: 'n', sort: 'num', tip: 'Close above the 200-day SMA, in %' },
   { k: 'vol', label: 'Volume', cls: 'n', sort: 'num' },
 ];
 const ALL_ROWS = DATA.rows.map(r => ({ ...r, ac: r.ac || 'stock' }));
@@ -267,11 +283,12 @@ const CLASSES = {
   crypto: { many: 'crypto pairs', search: 'Search pair', loosen: 'Clear the exchange or the search.' },
 };
 const classFromHash = () => CLASSES[location.hash.slice(1)] ? location.hash.slice(1) : 'stock';
-const state = { ac: classFromHash(), key: 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
+const state = { ac: PAGE_ID === 'vstop' ? 'stock' : classFromHash(), wk: 'done', key: PAGE_ID === 'vstop' ? 'mc' : 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
 // ETF rows include funds that only beat SPX, so they need the chosen 1M rule applied here
 const passesBar = (r, bar) => r.ac !== 'etf' || (bar === 'spx' ? r.vs > 0 : r.pf > DATA.meta.min_perf);
-const classRows = () => ALL_ROWS.filter(r => r.ac === state.ac && passesBar(r, state.bar));
-const hasCol = c => !c.only || c.only.includes(state.ac);
+const passesWeek = (r, wk) => PAGE_ID !== 'vstop' || r.wk === wk;
+const classRows = () => ALL_ROWS.filter(r => r.ac === state.ac && passesBar(r, state.bar) && passesWeek(r, state.wk));
+const hasCol = c => (!c.only || c.only.includes(state.ac)) && (!c.pg || c.pg === PAGE_ID);
 const visibleCols = () => COLS.filter(hasCol);
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -339,10 +356,12 @@ const widths = (() => {
     return v && typeof v === 'object' ? v : {};
   } catch { return {}; }
 })();
+// the momentum page keeps the plain asset-class keys it has always used
+const widthKey = () => PAGE_ID === 'momentum' ? state.ac : `${PAGE_ID}:${state.ac}`;
 const saveWidths = () => { try { localStorage.setItem(WIDTHS_KEY, JSON.stringify(widths)); } catch {} };
 
 function applyWidths() {
-  const saved = widths[state.ac], table = $('table');
+  const saved = widths[widthKey()], table = $('table');
   table.classList.toggle('sized', !!saved);
   if (!saved) { $('cols').innerHTML = ''; table.style.width = ''; return; }
   // 110 covers a column added to the page after the widths were saved
@@ -351,11 +370,11 @@ function applyWidths() {
   table.style.width = `${px.reduce((a, b) => a + b, 0)}px`;
 }
 function setWidth(i, w) {
-  if (!widths[state.ac]) {  // first change: keep the other columns where they are now
+  if (!widths[widthKey()]) {  // first change: keep the other columns where they are now
     const ths = [...$('head').children];
-    widths[state.ac] = Object.fromEntries(visibleCols().map((c, j) => [c.k, clampW(ths[j].getBoundingClientRect().width)]));
+    widths[widthKey()] = Object.fromEntries(visibleCols().map((c, j) => [c.k, clampW(ths[j].getBoundingClientRect().width)]));
   }
-  widths[state.ac][visibleCols()[i].k] = clampW(w);
+  widths[widthKey()][visibleCols()[i].k] = clampW(w);
   applyWidths();
 }
 function fitWidth(i) {
@@ -364,7 +383,7 @@ function fitWidth(i) {
   $('cols').innerHTML = ''; table.style.width = '';
   const natural = Math.ceil($('head').children[i].getBoundingClientRect().width);
   table.classList.remove('fit');
-  $('cols').innerHTML = cols; table.style.width = width; table.classList.toggle('sized', !!widths[state.ac]);
+  $('cols').innerHTML = cols; table.style.width = width; table.classList.toggle('sized', !!widths[widthKey()]);
   setWidth(i, natural);
 }
 
@@ -432,6 +451,12 @@ const CELLS = {
   lv: r => `<td class="${r.lv ? '' : 'dim'}">${esc(r.lv) || '–'}</td>`,
   er: r => `<td class="n dim">${fmtPct(r.er, false)}</td>`,
   vs: r => pctCell(r.vs),
+  vst: r => `<td class="n">${fmtPx(r.vst)}</td>`,
+  vsd: r => pctCell(r.vsd),
+  fw: r => pctCell(r.fw),
+  wb: r => `<td class="n">${fmtInt(r.wb)}</td>`,
+  dq: r => r.dq === 'OK' ? '<td class="dim">OK</td>'
+    : `<td class="neg" title="Weekly ATR differs from TradingView's by ${esc(fmtPct(r.dqg, true))}">Check</td>`,
   hi: r => `<td class="n">${fmtPct(r.hi, false)}</td>`,
   s20: r => pctCell(r.s20),
   s200: r => pctCell(r.s200),
@@ -477,6 +502,12 @@ function render() {
 
 function renderRules() {
   const m = DATA.meta;
+  if (PAGE_ID === 'vstop') {
+    const v = m.vstop;
+    $('rules').innerHTML =
+      `Weekly <b>Volatility Stop</b> (length <b>${v.length}</b>, close, <b>${v.multiplier}×</b> ATR) just turned up · market cap ≥ <b>$${fmtCap(v.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${v.checked.toLocaleString('en-US')}</b> of ${v.universe.toLocaleString('en-US')} stocks`;
+    return;
+  }
   const beats = state.ac === 'etf' && state.bar === 'spx';
   const spx = state.ac === 'etf' && isNum(m.spx_1m) ? ` (SPX <b>${fmtPct(m.spx_1m, true)}</b>)` : '';
   $('rules').innerHTML =
@@ -485,6 +516,19 @@ function renderRules() {
 
 function init() {
   const m = DATA.meta;
+  if (m.pages) {
+    $('pages').innerHTML = m.pages.map(p =>
+      `<a href="${esc(p.href)}"${p.id === PAGE_ID ? ' aria-current="page"' : ''}>${esc(p.label)}</a>`).join('');
+    $('pages').hidden = false;
+  }
+  if (m.title) { $('title').textContent = m.title; document.title = m.title; }
+  if (PAGE_ID === 'vstop') {
+    $('acseg').hidden = true; $('wkseg').hidden = false;
+    ['done', 'live'].forEach(wk => { $(`n-${wk}`).textContent = ALL_ROWS.filter(r => r.wk === wk).length.toLocaleString('en-US'); });
+    // open on this week's flips when last week has none
+    if (!ALL_ROWS.some(r => r.wk === 'done') && ALL_ROWS.some(r => r.wk === 'live')) state.wk = 'live';
+    document.querySelectorAll('#wkseg button').forEach(b => b.addEventListener('click', () => { state.wk = b.dataset.wk; setClass('stock', false); }));
+  }
   const when = new Date(m.generated);
   $('asof').textContent = `Data pulled ${isNaN(when) ? m.generated
     : when.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
@@ -519,8 +563,8 @@ function init() {
   bindResize();
   $('head').addEventListener('click', e => { if (!resized && !e.target.closest('.rz')) sortBy(e.target.closest('th')); });
   $('head').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sortBy(e.target.closest('th')); } });
-  document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setClass(b.dataset.ac)));
-  window.addEventListener('hashchange', () => setClass(classFromHash(), false));
+  document.querySelectorAll('#acseg button').forEach(b => b.addEventListener('click', () => setClass(b.dataset.ac)));
+  if (PAGE_ID !== 'vstop') window.addEventListener('hashchange', () => setClass(classFromHash(), false));
   setClass(state.ac, false);
 }
 
@@ -539,7 +583,8 @@ function fillMenu(sel, rows, field) {
 function setClass(ac, updateHash = true) {
   state.ac = ac; state.ex = ''; state.cn = ''; state.page = 1;
   if (!hasCol(COLS.find(c => c.k === state.key))) { state.key = 'pf'; state.dir = -1; }
-  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ac === ac)));
+  document.querySelectorAll('#acseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ac === ac)));
+  document.querySelectorAll('#wkseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wk === state.wk)));
   $('bar-ctl').hidden = ac !== 'etf';
   $('mc-ctl').hidden = $('cn-ctl').hidden = ac === 'crypto';
   $('mc-label').textContent = ac === 'etf' ? 'AUM' : 'Market cap';
@@ -547,7 +592,7 @@ function setClass(ac, updateHash = true) {
   $('q').setAttribute('aria-label', CLASSES[ac].search);
   fillMenu($('ex'), classRows(), 'ex');
   fillMenu($('cn'), classRows(), 'ct');
-  if (updateHash) {
+  if (updateHash && PAGE_ID !== 'vstop') {
     try { history.replaceState(null, '', location.pathname + location.search + (ac === 'stock' ? '' : `#${ac}`)); } catch {}
   }
   render();
@@ -626,7 +671,7 @@ async function follow(t0, known = null) {
         await sleep(4000);
       }
     }
-    const endBy = Date.now() + 12 * 60000;
+    const endBy = Date.now() + 25 * 60000;
     while (run.status !== 'completed') {
       setPhase(run.status === 'in_progress' ? 'Running the screen' : 'Waiting for GitHub to start the run');
       if (Date.now() > endBy) return fail('The run is taking much longer than usual.', run.html_url);
