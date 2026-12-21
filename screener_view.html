@@ -671,7 +671,7 @@ async function follow(t0, known = null) {
         await sleep(4000);
       }
     }
-    const endBy = Date.now() + 25 * 60000;
+    const endBy = Date.now() + 32 * 60000;
     while (run.status !== 'completed') {
       setPhase(run.status === 'in_progress' ? 'Running the screen' : 'Waiting for GitHub to start the run');
       if (Date.now() > endBy) return fail('The run is taking much longer than usual.', run.html_url);

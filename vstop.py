@@ -7,8 +7,9 @@ close).
 
 TradingView's scanner does not offer VStop or price history, so past weekly bars come from
 Yahoo Finance, and the week in progress comes from TradingView's scanner (Yahoo is often a week
-behind outside North America and London). Yahoo throttles large downloads, so the universe is kept to large companies (see
-VSTOP_MIN_MARKET_CAP); stocks Yahoo does not return are counted and reported on the page.
+behind outside North America and London). Yahoo throttles large downloads, so a refused
+batch is retried after a pause, the largest companies go first, and stocks Yahoo still does
+not return are counted on the page.
 """
 from __future__ import annotations
 
@@ -22,12 +23,14 @@ import requests
 
 VSTOP_LENGTH = 20          # ATR length, in weeks
 VSTOP_MULTIPLIER = 2.0     # stop distance in ATRs
-VSTOP_MIN_MARKET_CAP = 10e9  # USD; about 2,000 stocks worldwide, which Yahoo serves in one run
+VSTOP_MIN_MARKET_CAP = 1e9   # USD; about 6,000 stocks worldwide
 VSTOP_MIN_VOLUME = 200_000   # same liquidity floor as the momentum screen
 HISTORY = "10y"            # enough weekly bars for the ATR and the stop's trend state to settle
 ATR_CHECK_TOLERANCE = 0.03  # history counts as matching TradingView if weekly ATR(14) is within 3%
-BATCH = 250                # tickers per Yahoo request batch
-TIME_BUDGET_S = 420        # stop asking Yahoo after this long, and report what is missing
+BATCH = 200                # tickers per Yahoo request batch
+TIME_BUDGET_S = 900        # stop asking Yahoo after this long, and report what is missing
+THROTTLED = 0.5            # a batch with more than this share missing means Yahoo is refusing
+BACKOFF_S = (30, 60, 120)  # pauses before retrying a refused batch
 
 # Yahoo symbol suffix per TradingView exchange. Exchanges left out (KRX, where KOSPI and
 # KOSDAQ can't be told apart, and Bursa Malaysia, where Yahoo uses numeric codes) are skipped.
@@ -92,36 +95,52 @@ def fetch_universe(scan_url: str, stock_types: dict, min_market_cap: float) -> p
     return df
 
 
+def _fetch(yf, chunk: list[str]) -> tuple[dict[str, pd.DataFrame], list[str]]:
+    data = yf.download(chunk, period=HISTORY, interval="1wk", auto_adjust=False,
+                       progress=False, threads=True, group_by="column")
+    got, missing = {}, []
+    for sym in chunk:
+        try:
+            df = pd.DataFrame({k: data[k][sym] for k in ("High", "Low", "Close")}).dropna()
+        except KeyError:
+            df = pd.DataFrame()
+        if len(df):
+            got[sym] = df
+        else:
+            missing.append(sym)
+    return got, missing
+
+
 def download_weekly(symbols: list[str]) -> dict[str, pd.DataFrame]:
     """Weekly high/low/close per Yahoo symbol, split-adjusted but not dividend-adjusted (as on
-    TradingView charts). Symbols Yahoo refuses are retried once after a pause."""
+    TradingView charts), in the order given.
+
+    When most of a batch comes back empty, Yahoo is refusing requests: wait and retry it, with
+    longer pauses each time. Some symbols are simply unknown to Yahoo, so a batch that is
+    mostly filled is accepted as it is. Stops at TIME_BUDGET_S.
+    """
     import yfinance as yf
 
-    start, bars = time.monotonic(), {}
+    start, bars, skipped = time.monotonic(), {}, 0
     todo = list(dict.fromkeys(symbols))
-    for attempt in range(2):
-        missing = []
-        for i in range(0, len(todo), BATCH):
-            chunk = todo[i:i + BATCH]
-            if time.monotonic() - start > TIME_BUDGET_S:
-                missing += chunk
-                continue
-            data = yf.download(chunk, period=HISTORY, interval="1wk", auto_adjust=False,
-                               progress=False, threads=True, group_by="column")
-            for sym in chunk:
-                try:
-                    df = pd.DataFrame({k: data[k][sym] for k in ("High", "Low", "Close")}).dropna()
-                except KeyError:
-                    df = pd.DataFrame()
-                if len(df):
-                    bars[sym] = df
-                else:
-                    missing.append(sym)
-        todo = missing
-        if not todo or attempt == 1 or time.monotonic() - start > TIME_BUDGET_S:
+    for i in range(0, len(todo), BATCH):
+        chunk = todo[i:i + BATCH]
+        size = len(chunk)
+        for pause in (0, *BACKOFF_S):
+            if time.monotonic() - start + pause > TIME_BUDGET_S:
+                break
+            if pause:
+                print(f"  Yahoo refused {len(chunk)} of a batch; waiting {pause}s", file=sys.stderr)
+                time.sleep(pause)
+            got, chunk = _fetch(yf, chunk)
+            bars.update(got)
+            if len(chunk) <= THROTTLED * size:
+                break  # mostly filled: what is left is unknown to Yahoo, not refused
+        if time.monotonic() - start > TIME_BUDGET_S:
+            skipped = len(todo) - i - BATCH
+            print(f"  time budget used up; {max(skipped, 0)} symbols not requested", file=sys.stderr)
             break
-        print(f"  Yahoo returned nothing for {len(todo)} symbols; retrying them in 45s", file=sys.stderr)
-        time.sleep(45)
+    print(f"  Yahoo: {len(bars)} of {len(todo)} symbols in {time.monotonic() - start:.0f}s", file=sys.stderr)
     return bars
 
 
