@@ -55,6 +55,7 @@ def yahoo_symbol(exchange: str, name: str, country: str | None) -> str | None:
     elif exchange == "BMV":
         name = name.replace("/", "")            # AMX/B -> AMXB
     else:
+        name = name.rstrip(".")                 # BP. -> BP (London)
         name = name.replace("_", "-")           # NOVO_B -> NOVO-B
         name = name.replace("/", "-").replace(".", "-")  # BRK.B -> BRK-B, BT.A -> BT-A
     return name + suffix
@@ -226,20 +227,36 @@ def with_tradingview_week(df: pd.DataFrame, row: dict, now: datetime) -> pd.Data
     return df
 
 
+def weekly_frame(row: dict, bars: dict[str, pd.DataFrame], now: datetime) -> pd.DataFrame | None:
+    """A stock's weekly bars: Yahoo's history with TradingView's bar for the current week."""
+    df = bars.get(row["yahoo"]) if row.get("yahoo") else None
+    if df is None or not len(df):
+        return None
+    df = df.copy()
+    df.index = pd.DatetimeIndex(df.index).tz_localize(None).normalize()
+    return with_tradingview_week(df, row, now)
+
+
+def atr_check(df: pd.DataFrame, row: dict) -> tuple[float, bool]:
+    """How far the weekly ATR(14) from this history is from TradingView's, in %, and whether
+    that is within ATR_CHECK_TOLERANCE. Yahoo's history sometimes has bad bars TradingView doesn't."""
+    h, l, c = (df[k].to_numpy(float) for k in ("High", "Low", "Close"))
+    tv_atr = row.get("ATR|1W")
+    gap = (wilder_atr(h, l, c) / tv_atr - 1) * 100 if tv_atr else float("nan")
+    return gap, bool(np.isfinite(gap) and abs(gap) <= ATR_CHECK_TOLERANCE * 100)
+
+
 def find_flips(universe: pd.DataFrame, bars: dict[str, pd.DataFrame], now: datetime | None = None) -> pd.DataFrame:
     now = now or datetime.now(timezone.utc)
     out = []
     for row in universe.to_dict("records"):
-        df = bars.get(row["yahoo"]) if row["yahoo"] else None
+        df = weekly_frame(row, bars, now)
         if df is None or len(df) < VSTOP_LENGTH + 10:
             continue
-        df.index = pd.DatetimeIndex(df.index).tz_localize(None).normalize()
-        df = with_tradingview_week(df, row, now)
         h, l, c = (df[k].to_numpy(float) for k in ("High", "Low", "Close"))
         stop, up = volatility_stop(h, l, c)
-        # Yahoo's history sometimes has bad highs or lows that TradingView doesn't; they widen the stop.
-        tv_atr = row.get("ATR|1W")
-        atr_gap = (wilder_atr(h, l, c) / tv_atr - 1) * 100 if tv_atr else float("nan")
+        # bad highs or lows in Yahoo's history widen the stop
+        atr_gap, matches_tv = atr_check(df, row)
         last = len(df) - 1
         live = not week_is_complete(df.index[last], now)
         # check the week in progress first, then the last completed week
@@ -261,26 +278,36 @@ def find_flips(universe: pd.DataFrame, bars: dict[str, pd.DataFrame], now: datet
                 "vs_vstop": (closes[last] / stop[last] - 1) * 100,
                 "up_now": bool(up[last]),
                 "atr_gap": atr_gap,
-                "matches_tv": bool(np.isfinite(atr_gap) and abs(atr_gap) <= ATR_CHECK_TOLERANCE * 100),
+                "matches_tv": matches_tv,
             })
             break
     return pd.DataFrame(out)
 
 
-def run(scan_url: str, stock_types: dict, min_market_cap: float = VSTOP_MIN_MARKET_CAP) -> tuple[pd.DataFrame, dict]:
+def load(scan_url: str, stock_types: dict, min_market_cap: float = VSTOP_MIN_MARKET_CAP,
+         extra: tuple[str, ...] = ()) -> tuple[pd.DataFrame, dict[str, pd.DataFrame], dict]:
+    """The stock universe and its weekly bars (plus any `extra` Yahoo symbols, fetched first)."""
     universe = fetch_universe(scan_url, stock_types, min_market_cap)
     mapped = universe[universe["yahoo"].notna()]
-    print(f"VStop: {len(universe)} stocks >= ${min_market_cap:,.0f}, {len(mapped)} with a Yahoo symbol; "
+    print(f"Weekly: {len(universe)} stocks >= ${min_market_cap:,.0f}, {len(mapped)} with a Yahoo symbol; "
           "downloading weekly bars...", file=sys.stderr)
-    bars = download_weekly(mapped["yahoo"].tolist())
-    flips = find_flips(universe, bars)
-    meta = {
+    bars = download_weekly([*extra, *mapped["yahoo"].tolist()])
+    info = {
         "universe": len(universe),
         "checked": int(mapped["yahoo"].isin(bars.keys()).sum()),
         "min_market_cap": min_market_cap,
-        "length": VSTOP_LENGTH,
-        "multiplier": VSTOP_MULTIPLIER,
     }
+    return universe, bars, info
+
+
+def run(scan_url: str, stock_types: dict, min_market_cap: float = VSTOP_MIN_MARKET_CAP) -> tuple[pd.DataFrame, dict]:
+    universe, bars, info = load(scan_url, stock_types, min_market_cap)
+    return flips_with_meta(universe, bars, info)
+
+
+def flips_with_meta(universe: pd.DataFrame, bars: dict[str, pd.DataFrame], info: dict) -> tuple[pd.DataFrame, dict]:
+    flips = find_flips(universe, bars)
+    meta = {**info, "length": VSTOP_LENGTH, "multiplier": VSTOP_MULTIPLIER}
     print(f"VStop: checked {meta['checked']} of {meta['universe']}; "
           f"{int((flips.get('week') == 'done').sum()) if len(flips) else 0} turned up last week, "
           f"{int((flips.get('week') == 'live').sum()) if len(flips) else 0} this week so far", file=sys.stderr)

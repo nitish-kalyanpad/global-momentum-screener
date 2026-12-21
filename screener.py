@@ -358,6 +358,43 @@ def render_vstop_html(flips: pd.DataFrame, info: dict, links: list[dict] | None)
     return fill_template(meta, view)
 
 
+def render_rs_html(rows: pd.DataFrame, info: dict, links: list[dict] | None) -> str:
+    """The relative strength page: stocks beating the S&P 500 over the last 50 weeks."""
+    if rows.empty:
+        view = pd.DataFrame()
+    else:
+        view = pd.DataFrame(
+            {
+                "t": rows["ticker"],
+                "ex": rows["exchange"],
+                "co": rows["description"].fillna(rows["name"]),
+                "se": rows["sector"],
+                "in": rows["industry"],
+                "ct": rows["country"],
+                "mc": rows["market_cap_basic"],
+                "px": rows["last_close"],
+                "cur": rows["currency"],
+                "pf": rows["Perf.1M"],
+                "vol": rows["volume"],
+                "ac": "stock",
+                "rs": rows["rs"],
+                "rsp": rows["rs_prev"],
+                "wa": rows["weeks_above"],
+                "p50": rows["perf_50w"],
+                "nw": rows["crossed"],
+                "dq": rows["matches_tv"].map({True: "OK", False: "Check"}),
+                "dqg": rows["atr_gap"],
+            }
+        ).sort_values("rs", ascending=False)
+    meta = {
+        **page_meta("rs", links),
+        "title": "Relative Strength vs SPX",
+        "min_market_cap": info["min_market_cap"],
+        "rs": info,
+    }
+    return fill_template(meta, view)
+
+
 def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | None,
                 links: list[dict] | None = None) -> str:
     """Self-contained dark/light table view of the screen (50 rows per page, sortable, filterable)."""
@@ -416,19 +453,40 @@ def wrap_page(fragment: str) -> str:
     )
 
 
-def write_vstop_page(path: str, links: list[dict] | None) -> None:
-    """A failure here (Yahoo down or refusing) still leaves a page saying nothing was checked."""
+def write_weekly_pages(vstop_path: str, rs_path: str, links: list[dict] | None) -> None:
+    """The VStop and relative strength pages, from one download of weekly bars.
+
+    A failure here (Yahoo down or refusing) still leaves pages saying nothing was checked.
+    """
+    import rs
     import vstop
 
+    empty = {"universe": 0, "checked": 0, "min_market_cap": vstop.VSTOP_MIN_MARKET_CAP}
     try:
-        flips, info = vstop.run(SCAN_URL, STOCK_TYPES)
+        universe, bars, info = vstop.load(SCAN_URL, STOCK_TYPES, extra=(rs.RS_BENCHMARK_YAHOO,))
     except Exception as exc:  # noqa: BLE001 - the momentum page must still be published
-        print(f"warning: VStop page has no data: {exc!r}", file=sys.stderr)
-        flips = pd.DataFrame()
-        info = {"universe": 0, "checked": 0, "min_market_cap": vstop.VSTOP_MIN_MARKET_CAP,
-                "length": vstop.VSTOP_LENGTH, "multiplier": vstop.VSTOP_MULTIPLIER}
-    Path(path).write_text(wrap_page(render_vstop_html(flips, info, links)))
-    print(f"wrote {path}", file=sys.stderr)
+        print(f"warning: no weekly bars: {exc!r}", file=sys.stderr)
+        universe, bars, info = pd.DataFrame(), {}, empty
+
+    if vstop_path:
+        try:
+            flips, vs_info = vstop.flips_with_meta(universe, bars, info) if bars else (pd.DataFrame(), {})
+        except Exception as exc:  # noqa: BLE001
+            print(f"warning: VStop page has no data: {exc!r}", file=sys.stderr)
+            flips, vs_info = pd.DataFrame(), {}
+        vs_info = {**empty, "length": vstop.VSTOP_LENGTH, "multiplier": vstop.VSTOP_MULTIPLIER, **vs_info}
+        Path(vstop_path).write_text(wrap_page(render_vstop_html(flips, vs_info, links)))
+        print(f"wrote {vstop_path}", file=sys.stderr)
+
+    if rs_path:
+        try:
+            rows, rs_info = rs.run(SCAN_URL, universe, bars, info) if bars else (pd.DataFrame(), {})
+        except Exception as exc:  # noqa: BLE001
+            print(f"warning: relative strength page has no data: {exc!r}", file=sys.stderr)
+            rows, rs_info = pd.DataFrame(), {}
+        rs_info = {**empty, "period": rs.RS_PERIOD, "benchmark": rs.RS_BENCHMARK, "spx_50w": None, **rs_info}
+        Path(rs_path).write_text(wrap_page(render_rs_html(rows, rs_info, links)))
+        print(f"wrote {rs_path}", file=sys.stderr)
 
 
 def main() -> int:
@@ -457,13 +515,21 @@ def main() -> int:
         help="Also write the weekly VStop page (default: vstop.html; pass an empty string to skip). "
         "It needs yfinance and takes a few minutes.",
     )
+    parser.add_argument(
+        "--rs-html",
+        default="rs.html",
+        metavar="PATH",
+        help="Also write the relative strength page: stocks whose weekly RS(50) vs SPX is above zero "
+        "(default: rs.html; pass an empty string to skip). It shares the VStop page's download.",
+    )
     args = parser.parse_args()
     links = None
-    if args.html and args.vstop_html:
-        links = [
-            {"id": "momentum", "label": "Momentum", "href": Path(args.html).name},
-            {"id": "vstop", "label": "Weekly VStop", "href": Path(args.vstop_html).name},
-        ]
+    if args.html and (args.vstop_html or args.rs_html):
+        links = [{"id": "momentum", "label": "Momentum", "href": Path(args.html).name}]
+        if args.vstop_html:
+            links.append({"id": "vstop", "label": "Weekly VStop", "href": Path(args.vstop_html).name})
+        if args.rs_html:
+            links.append({"id": "rs", "label": "RS vs SPX", "href": Path(args.rs_html).name})
 
     print("Querying TradingView global scanner (server-side: 52w-high, Perf.1M, volume)...", file=sys.stderr)
     total, raw = fetch_all()
@@ -480,8 +546,8 @@ def main() -> int:
         Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx, links)))
         print(f"wrote {args.html}", file=sys.stderr)
 
-    if args.vstop_html:
-        write_vstop_page(args.vstop_html, links)
+    if args.vstop_html or args.rs_html:
+        write_weekly_pages(args.vstop_html, args.rs_html, links)
 
     stocks = out[out["asset_class"] == "stock"]
     counts = out["asset_class"].value_counts()

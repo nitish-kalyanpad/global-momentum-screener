@@ -43,7 +43,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir _site
-          cp index.html vstop.html _site/
+          cp index.html vstop.html rs.html _site/
           cp results.csv _site/results.csv
           touch _site/.nojekyll
 
