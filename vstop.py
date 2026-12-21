@@ -64,7 +64,8 @@ def yahoo_symbol(exchange: str, name: str, country: str | None) -> str | None:
 def fetch_universe(scan_url: str, stock_types: dict, min_market_cap: float) -> pd.DataFrame:
     columns = ["name", "exchange", "description", "sector", "industry", "country", "currency",
                "market_cap_basic", "close", "volume", "Perf.1M", "Perf.W",
-               "high|1W", "low|1W", "close|1W", "close[1]|1W", "ATR|1W"]
+               "high|1W", "low|1W", "close|1W", "close[1]|1W", "ATR|1W",
+               "SMA50", "SMA50[1]", "SMA200", "SMA200[1]"]
     rows, offset = [], 0
     while True:
         response = requests.post(

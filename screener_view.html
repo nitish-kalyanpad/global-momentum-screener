@@ -210,6 +210,13 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
       <button type="button" data-wk="all" aria-pressed="true">Above 0<span class="n" id="n-all"></span></button>
       <button type="button" data-wk="new" aria-pressed="false">Just crossed<span class="n" id="n-new"></span></button>
     </div>
+    <div class="seg" id="spseg" role="group" aria-label="Kind of support" hidden>
+      <button type="button" data-wk="all" aria-pressed="true">All<span class="n" id="n-sp-all"></span></button>
+      <button type="button" data-wk="sw" aria-pressed="false">Swing low<span class="n" id="n-sp-sw"></span></button>
+      <button type="button" data-wk="br" aria-pressed="false">Breakout retest<span class="n" id="n-sp-br"></span></button>
+      <button type="button" data-wk="ma" aria-pressed="false">Moving avg<span class="n" id="n-sp-ma"></span></button>
+      <button type="button" data-wk="vs" aria-pressed="false">VStop<span class="n" id="n-sp-vs"></span></button>
+    </div>
     <div class="count" id="count" aria-live="polite"></div>
     <label class="ctl" for="bar" id="bar-ctl">1M performance
       <select id="bar"><option value="perf"></option><option value="spx">Beats SPX</option></select>
@@ -253,7 +260,7 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
 const DATA = __DATA__;
 const PAGE = 50;
 // `only` lists the asset classes that have a column; `names` renames it for a class;
-// `pg` limits a column to some pages ('momentum', 'vstop', 'rs')
+// `pg` limits a column to some pages ('momentum', 'vstop', 'rs', 'support')
 const PAGE_ID = DATA.meta.page || 'momentum';
 const COLS = [
   { k: 'no', label: 'No.', cls: 'n', sort: false },
@@ -275,7 +282,13 @@ const COLS = [
   { k: 'rsp', label: 'RS Prev Week', cls: 'n', sort: 'num', pg: 'rs', tip: 'The same RS one weekly bar earlier' },
   { k: 'wa', label: 'Weeks > 0', cls: 'n', sort: 'num', pg: 'rs', tip: 'How many weekly bars in a row RS has been above zero, this one included' },
   { k: 'p50', label: '50W Perf', cls: 'n', sort: 'num', pg: 'rs', tip: 'Price change over the same 50 weeks, in the quote currency' },
-  { k: 'dq', label: 'Data', sort: 'str', pg: ['vstop', 'rs'], tip: 'OK: the weekly history used here matches TradingView (ATR within 3%). Check: Yahoo\'s history differs, so the value may not match TradingView\'s chart' },
+  { k: 'sk', label: 'Support', sort: 'str', pg: 'support', tip: 'Kinds of support the price is at. Swing low ×N: a level made of N weekly swing lows. Breakout retest: an old swing high it broke above. 50D / 200D: a rising moving average. VStop: the rising weekly Volatility Stop' },
+  { k: 'sl', label: 'Level', cls: 'n', sort: 'num', pg: 'support', tip: 'The support level nearest the price (of the chosen kind), in the quote currency' },
+  { k: 'sd', label: 'Above Level', cls: 'n', sort: 'num', pg: 'support', tip: 'How far the latest close is above the level, in weekly ATRs. 0 means right on it' },
+  { k: 'cf', label: 'Confluence', cls: 'n', sort: 'num', pg: 'support', tip: 'How many of the four kinds of support the price is at now' },
+  { k: 'hd', label: 'Held', sort: 'str', pg: 'support', tip: 'Yes: this week\'s low went down to a level and the close is back above it' },
+  { k: 'pb', label: 'Pullback', cls: 'n', sort: 'num', pg: 'support', tip: 'Latest close below the highest high of the last 13 weeks, in %' },
+  { k: 'dq', label: 'Data', sort: 'str', pg: ['vstop', 'rs', 'support'], tip: 'OK: the weekly history used here matches TradingView (ATR within 3%). Check: Yahoo\'s history differs, so the value may not match TradingView\'s chart' },
   { k: 'pf', label: '1M Perf', cls: 'n', sort: 'num', tip: 'Performance over the last month (Perf.1M), in the quote currency' },
   { k: 'vs', label: 'vs SPX', cls: 'n', sort: 'num', only: ['etf'], tip: '1M performance in USD minus the S&P 500\'s, in percentage points' },
   { k: 'hi', pg: 'momentum', label: 'Below 52W High', cls: 'n', sort: 'num', tip: '(52-week high / close − 1) × 100' },
@@ -291,10 +304,19 @@ const CLASSES = {
   crypto: { many: 'crypto pairs', search: 'Search pair', loosen: 'Clear the exchange or the search.' },
 };
 const classFromHash = () => CLASSES[location.hash.slice(1)] ? location.hash.slice(1) : 'stock';
-const state = { ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' ? 'all' : 'done', key: { vstop: 'mc', rs: 'rs' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
+const state = { ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : 'done', key: { vstop: 'mc', rs: 'rs', support: 'cf' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
 // ETF rows include funds that only beat SPX, so they need the chosen 1M rule applied here
 const passesBar = (r, bar) => r.ac !== 'etf' || (bar === 'spx' ? r.vs > 0 : r.pf > DATA.meta.min_perf);
-const passesWeek = (r, wk) => PAGE_ID === 'vstop' ? r.wk === wk : PAGE_ID === 'rs' ? wk === 'all' || r.nw : true;
+const passesWeek = (r, wk) => PAGE_ID === 'vstop' ? r.wk === wk : PAGE_ID === 'rs' ? wk === 'all' || r.nw
+  : PAGE_ID === 'support' ? wk === 'all' || isNum(r['l' + wk]) : true;
+// the support page shows the level of the chosen kind, or the nearest one under "All"
+const SP_NEAREST = new Map();
+function pickSupportLevels(wk) {
+  ALL_ROWS.forEach(r => {
+    if (!SP_NEAREST.has(r)) SP_NEAREST.set(r, [r.sl, r.sd]);
+    [r.sl, r.sd] = wk === 'all' ? SP_NEAREST.get(r) : [r['l' + wk], r['d' + wk]];
+  });
+}
 const classRows = () => ALL_ROWS.filter(r => r.ac === state.ac && passesBar(r, state.bar) && passesWeek(r, state.wk));
 const hasCol = c => (!c.only || c.only.includes(state.ac)) && (!c.pg || [].concat(c.pg).includes(PAGE_ID));
 const visibleCols = () => COLS.filter(hasCol);
@@ -470,6 +492,12 @@ const CELLS = {
   rsp: r => `<td class="n ${isNum(r.rsp) && r.rsp < 0 ? 'neg' : ''}">${fmtRs(r.rsp)}</td>`,
   wa: r => `<td class="n">${fmtInt(r.wa)}</td>`,
   p50: r => pctCell(r.p50),
+  sk: r => `<td class="sec">${esc(r.sk)}</td>`,
+  sl: r => `<td class="n">${fmtPx(r.sl)}</td>`,
+  sd: r => `<td class="n">${isNum(r.sd) ? r.sd.toFixed(2) + ' ATR' : '–'}</td>`,
+  cf: r => `<td class="n">${fmtInt(r.cf)}</td>`,
+  hd: r => r.hd ? '<td class="pf">Yes</td>' : '<td class="dim">–</td>',
+  pb: r => pctCell(r.pb),
   hi: r => `<td class="n">${fmtPct(r.hi, false)}</td>`,
   s20: r => pctCell(r.s20),
   s200: r => pctCell(r.s200),
@@ -521,6 +549,12 @@ function renderRules() {
       `Weekly <b>Volatility Stop</b> (length <b>${v.length}</b>, close, <b>${v.multiplier}×</b> ATR) just turned up · market cap ≥ <b>$${fmtCap(v.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${v.checked.toLocaleString('en-US')}</b> of ${v.universe.toLocaleString('en-US')} stocks`;
     return;
   }
+  if (PAGE_ID === 'support') {
+    const v = m.support, share = v.checked ? v.at_support / v.checked * 100 : 0;
+    $('rules').innerHTML =
+      `<b>${v.at_support.toLocaleString('en-US')}</b> of ${v.checked.toLocaleString('en-US')} stocks (<b>${share.toFixed(1)}%</b>) are at support · pulled back ≥ <b>${v.pullback_atr}</b> weekly ATR from the ${v.pullback_weeks}-week high to a swing low, an old high it broke out above, a rising <b>50D</b> or <b>200D</b> SMA, or a rising weekly <b>VStop</b> · close within <b>${v.near_atr}</b> ATR above it, or tested and held this week · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(v.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b>`;
+    return;
+  }
   if (PAGE_ID === 'rs') {
     const v = m.rs;
     const spx = isNum(v.spx_50w) ? ` (SPX <b>${fmtPct(v.spx_50w, true)}</b> over 50 weeks)` : '';
@@ -549,6 +583,12 @@ function init() {
     // open on this week's flips when last week has none
     if (!ALL_ROWS.some(r => r.wk === 'done') && ALL_ROWS.some(r => r.wk === 'live')) state.wk = 'live';
     document.querySelectorAll('#wkseg button').forEach(b => b.addEventListener('click', () => { state.wk = b.dataset.wk; setClass('stock', false); }));
+  }
+  if (PAGE_ID === 'support') {
+    $('acseg').hidden = true; $('spseg').hidden = false;
+    $('n-sp-all').textContent = ALL_ROWS.length.toLocaleString('en-US');
+    ['sw', 'br', 'ma', 'vs'].forEach(k => { $(`n-sp-${k}`).textContent = ALL_ROWS.filter(r => isNum(r['l' + k])).length.toLocaleString('en-US'); });
+    document.querySelectorAll('#spseg button').forEach(b => b.addEventListener('click', () => { state.wk = b.dataset.wk; pickSupportLevels(state.wk); setClass('stock', false); }));
   }
   if (PAGE_ID === 'rs') {
     $('acseg').hidden = true; $('rsseg').hidden = false;
@@ -611,7 +651,7 @@ function setClass(ac, updateHash = true) {
   state.ac = ac; state.ex = ''; state.cn = ''; state.page = 1;
   if (!hasCol(COLS.find(c => c.k === state.key))) { state.key = 'pf'; state.dir = -1; }
   document.querySelectorAll('#acseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ac === ac)));
-  document.querySelectorAll('#wkseg button, #rsseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wk === state.wk)));
+  document.querySelectorAll('#wkseg button, #rsseg button, #spseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wk === state.wk)));
   $('bar-ctl').hidden = ac !== 'etf';
   $('mc-ctl').hidden = $('cn-ctl').hidden = ac === 'crypto';
   $('mc-label').textContent = ac === 'etf' ? 'AUM' : 'Market cap';

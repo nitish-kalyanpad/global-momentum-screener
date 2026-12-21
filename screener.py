@@ -395,6 +395,61 @@ def render_rs_html(rows: pd.DataFrame, info: dict, links: list[dict] | None) -> 
     return fill_template(meta, view)
 
 
+SUPPORT_NAMES = {"sw": "Swing low", "br": "Breakout retest", "ma": "MA", "vs": "VStop"}
+
+
+def render_support_html(rows: pd.DataFrame, info: dict, links: list[dict] | None) -> str:
+    """The support page: stocks that have pulled back to a support level."""
+    if rows.empty:
+        view = pd.DataFrame()
+    else:
+        def kinds(r) -> str:
+            names = []
+            for k, label in SUPPORT_NAMES.items():
+                if pd.notna(r[f"lvl_{k}"]):
+                    if k == "sw" and r["touches"]:
+                        label += f" ×{int(r['touches'])}"
+                    if k == "ma" and r["ma_name"]:
+                        label = r["ma_name"]
+                    names.append(label)
+            return " · ".join(names)
+
+        view = pd.DataFrame(
+            {
+                "t": rows["ticker"],
+                "ex": rows["exchange"],
+                "co": rows["description"].fillna(rows["name"]),
+                "se": rows["sector"],
+                "in": rows["industry"],
+                "ct": rows["country"],
+                "mc": rows["market_cap_basic"],
+                "px": rows["last_close"],
+                "cur": rows["currency"],
+                "pf": rows["Perf.1M"],
+                "vol": rows["volume"],
+                "ac": "stock",
+                "sk": rows.apply(kinds, axis=1),
+                "sl": rows["level"],
+                "sd": rows["dist_atr"],
+                "cf": rows["confluence"],
+                "tc": rows["touches"],
+                "pb": rows["pullback_pct"],
+                "hd": rows["held"],
+                **{f"l{k}": rows[f"lvl_{k}"] for k in SUPPORT_NAMES},
+                **{f"d{k}": rows[f"dist_{k}"] for k in SUPPORT_NAMES},
+                "dq": rows["matches_tv"].map({True: "OK", False: "Check"}),
+                "dqg": rows["atr_gap"],
+            }
+        ).sort_values(["cf", "mc"], ascending=False)
+    meta = {
+        **page_meta("support", links),
+        "title": "At Support",
+        "min_market_cap": info["min_market_cap"],
+        "support": info,
+    }
+    return fill_template(meta, view)
+
+
 def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | None,
                 links: list[dict] | None = None) -> str:
     """Self-contained dark/light table view of the screen (50 rows per page, sortable, filterable)."""
@@ -453,12 +508,13 @@ def wrap_page(fragment: str) -> str:
     )
 
 
-def write_weekly_pages(vstop_path: str, rs_path: str, links: list[dict] | None) -> None:
-    """The VStop and relative strength pages, from one download of weekly bars.
+def write_weekly_pages(vstop_path: str, rs_path: str, support_path: str, links: list[dict] | None) -> None:
+    """The VStop, relative strength and support pages, from one download of weekly bars.
 
     A failure here (Yahoo down or refusing) still leaves pages saying nothing was checked.
     """
     import rs
+    import support
     import vstop
 
     empty = {"universe": 0, "checked": 0, "min_market_cap": vstop.VSTOP_MIN_MARKET_CAP}
@@ -487,6 +543,18 @@ def write_weekly_pages(vstop_path: str, rs_path: str, links: list[dict] | None) 
         rs_info = {**empty, "period": rs.RS_PERIOD, "benchmark": rs.RS_BENCHMARK, "spx_50w": None, **rs_info}
         Path(rs_path).write_text(wrap_page(render_rs_html(rows, rs_info, links)))
         print(f"wrote {rs_path}", file=sys.stderr)
+
+    if support_path:
+        try:
+            rows, sp_info = support.run(universe, bars, info) if bars else (pd.DataFrame(), {})
+        except Exception as exc:  # noqa: BLE001
+            print(f"warning: support page has no data: {exc!r}", file=sys.stderr)
+            rows, sp_info = pd.DataFrame(), {}
+        sp_info = {**empty, "at_support": 0, "counts": {k: 0 for k in support.KINDS},
+                   "near_atr": support.NEAR_ATR, "pullback_atr": support.PULLBACK_ATR,
+                   "pullback_weeks": support.PULLBACK_WEEKS, **sp_info}
+        Path(support_path).write_text(wrap_page(render_support_html(rows, sp_info, links)))
+        print(f"wrote {support_path}", file=sys.stderr)
 
 
 def main() -> int:
@@ -522,14 +590,23 @@ def main() -> int:
         help="Also write the relative strength page: stocks whose weekly RS(50) vs SPX is above zero "
         "(default: rs.html; pass an empty string to skip). It shares the VStop page's download.",
     )
+    parser.add_argument(
+        "--support-html",
+        default="support.html",
+        metavar="PATH",
+        help="Also write the support page: stocks that have pulled back to a swing low, an old high, "
+        "a rising 50/200-day average or the weekly VStop (default: support.html; empty string to skip).",
+    )
     args = parser.parse_args()
     links = None
-    if args.html and (args.vstop_html or args.rs_html):
+    if args.html and (args.vstop_html or args.rs_html or args.support_html):
         links = [{"id": "momentum", "label": "Momentum", "href": Path(args.html).name}]
         if args.vstop_html:
             links.append({"id": "vstop", "label": "Weekly VStop", "href": Path(args.vstop_html).name})
         if args.rs_html:
             links.append({"id": "rs", "label": "RS vs SPX", "href": Path(args.rs_html).name})
+        if args.support_html:
+            links.append({"id": "support", "label": "At Support", "href": Path(args.support_html).name})
 
     print("Querying TradingView global scanner (server-side: 52w-high, Perf.1M, volume)...", file=sys.stderr)
     total, raw = fetch_all()
@@ -546,8 +623,8 @@ def main() -> int:
         Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx, links)))
         print(f"wrote {args.html}", file=sys.stderr)
 
-    if args.vstop_html or args.rs_html:
-        write_weekly_pages(args.vstop_html, args.rs_html, links)
+    if args.vstop_html or args.rs_html or args.support_html:
+        write_weekly_pages(args.vstop_html, args.rs_html, args.support_html, links)
 
     stocks = out[out["asset_class"] == "stock"]
     counts = out["asset_class"].value_counts()
