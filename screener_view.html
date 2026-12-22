@@ -194,6 +194,51 @@ td.spk svg { display: block; overflow: visible; }
   color: var(--muted); font-size: 12px; border: 1px dashed var(--line); border-radius: 4px; padding: 8px; }
 .grid .empty { grid-column: 1 / -1; }
 
+/* industry clusters: which industries have the most stocks in the list */
+.groups { display: flex; flex-direction: column; gap: 8px; }
+.groups > summary { cursor: pointer; }
+.groups .ghead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.groups .ghead .pnote { margin: 0 auto 0 0; }
+.glist { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 0 20px; }
+.gcols, .grow { display: grid; grid-template-columns: minmax(0, 1fr) 84px 30px 64px 62px; align-items: center; gap: 8px; }
+.gcols { font-size: 10px; color: var(--muted); padding: 0 6px 2px; border-bottom: 1px solid var(--line); }
+.gcols span:nth-child(n+3) { text-align: right; }
+.grow { width: 100%; height: 26px; padding: 0 6px; border: 1px solid transparent; border-radius: 4px; background: none;
+  color: var(--fg); font-size: 12px; text-align: left; }
+.grow[aria-pressed="true"] { border-color: var(--link); }
+.grow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grow .gb { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.grow .gb i { display: block; height: 100%; background: var(--link); border-radius: 0 4px 4px 0; }
+.grow .c { font: 600 12px var(--font-num); text-align: right; }
+.grow .sh, .grow .md { font: 11px var(--font-num); text-align: right; color: var(--muted); }
+.grow.dim { color: var(--muted); }
+.grow.dim .gb i { opacity: 0.4; }
+.gmore { align-self: flex-start; height: 24px; font-size: 12px; }
+@media (max-width: 560px) {
+  .glist { grid-template-columns: 1fr; }
+  .gcols, .grow { grid-template-columns: minmax(0, 1fr) 36px 26px 38px 58px; gap: 6px; }
+}
+/* group headers in the table and the chart grid */
+.ghd { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 2px 2px;
+  border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.ghd h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); }
+.ghd b { color: var(--fg); font-weight: 500; font-family: var(--font-num); }
+.ghd button { height: 22px; font-size: 11px; margin-left: auto; }
+tbody tr.gtr, tbody tr.gtr:hover { background: var(--bg); }
+tbody tr.gtr td { padding: 0 8px; }
+.card .ind { display: block; max-width: 100%; height: auto; padding: 0; border: 0; background: none; color: var(--muted);
+  font-size: 11px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .ind:hover:not(:disabled) { background: none; color: var(--link); text-decoration: underline; }
+/* small cards: more charts on one screen */
+.grid.sm { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.grid.sm .card { padding: 6px 8px; }
+.grid.sm .card .co, .grid.sm .card .ind, .grid.sm .card .ft, .grid.sm .card .no { display: none; }
+.grid.sm .card .tk { font-size: 13px; }
+.card .id > .tk { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.grid.sm .card .exch { display: none; }
+.grid.sm .card .q { font-size: 11px; }
+.grid.sm .ch-empty { font-size: 11px; }
+
 /* market-wide chart and track record, on the weekly pages */
 .insights { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .panel { border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 10px 12px; min-width: 0; }
@@ -306,6 +351,10 @@ td.spk svg { display: block; overflow: visible; }
       <button type="button" data-view="charts" aria-pressed="false">Charts</button>
     </div>
     <div class="count" id="count" aria-live="polite"></div>
+    <label class="ctl" for="grpby" id="grpby-ctl"><input type="checkbox" id="grpby"> Group by <span id="grpby-l">industry</span></label>
+    <label class="ctl" for="csize" id="size-ctl" hidden>Size
+      <select id="csize"><option value="l">Large</option><option value="s">Small</option></select>
+    </label>
     <label class="ctl" for="sort" id="sort-ctl" hidden>Sort
       <select id="sort"></select>
       <button type="button" id="sortdir" aria-label="Reverse the order">▼</button>
@@ -344,6 +393,36 @@ td.spk svg { display: block; overflow: visible; }
   </div>
 
   <div class="chips" id="chips" role="group" aria-label="Show only"></div>
+
+  <details class="panel groups" id="groups" open hidden>
+    <summary id="groups-h">Industries in this list</summary>
+    <div class="ghead">
+      <p class="pnote" id="groups-note"></p>
+      <div class="seg" id="grpseg" role="group" aria-label="Group stocks by">
+        <button type="button" data-grp="in" aria-pressed="true">Industry</button>
+        <button type="button" data-grp="se" aria-pressed="false">Sector</button>
+      </div>
+      <label class="ctl" for="g-rank">Rank by
+        <select id="g-rank">
+          <option value="n">Most stocks</option>
+          <option value="sh">Biggest share</option>
+          <option value="md">Best median 1M</option>
+        </select>
+      </label>
+      <label class="ctl" for="g-min" title="Hide stocks whose industry has fewer stocks than this in the list">Only groups with
+        <select id="g-min">
+          <option value="1">any number</option>
+          <option value="3">3+ stocks</option>
+          <option value="5">5+ stocks</option>
+          <option value="10">10+ stocks</option>
+          <option value="15">15+ stocks</option>
+        </select>
+      </label>
+      <button type="button" id="g-clear" hidden>Clear selection</button>
+    </div>
+    <div class="glist" id="glist"></div>
+    <button type="button" class="gmore" id="g-more" hidden></button>
+  </details>
 
   <div class="tablebox">
     <table id="table">
@@ -412,6 +491,17 @@ const CLASSES = {
 };
 const classFromHash = () => CLASSES[location.hash.slice(1)] ? location.hash.slice(1) : 'stock';
 const HAS_WEEKLY = ALL_ROWS.some(r => r.vu != null);
+// industry grouping settings, kept in this browser
+const GROUP_KEY = 'groups';
+const GSET = (() => {
+  const d = { grp: 'in', rank: 'n', min: 1, by: false, size: 'l', open: true };
+  try { return { ...d, ...JSON.parse(localStorage.getItem(GROUP_KEY) || '{}') }; } catch { return d; }
+})();
+const saveGset = () => { try { localStorage.setItem(GROUP_KEY, JSON.stringify(GSET)); } catch {} };
+const GSEL = new Set();   // groups picked in the panel; empty = all
+let gShowAll = false;
+const GTOP = 10;          // groups shown before "Show all"
+const GROUP_NAMES = { in: ['industry', 'industries', 'Industry'], se: ['sector', 'sectors', 'Sector'] };
 const state = { view: (() => { try { return localStorage.getItem('view') === 'charts' ? 'charts' : 'table'; } catch { return 'table'; } })(), chips: new Set(), etfSma: true, ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : 'done', key: { vstop: 'mc', rs: 'rs', support: 'cf' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
 // ETF rows include funds that only beat SPX, so they need the chosen 1M rule applied here
 const passesBar = (r, bar) => r.ac !== 'etf' || ((!state.etfSma || r.s20 > 0) &&
@@ -480,7 +570,33 @@ function fmtPct(v, signed) {
   return (signed && v > 0 ? '+' : '') + s + '%';
 }
 
+const gkey = r => r[GSET.grp] || 'Unknown';
+const grouping = () => state.ac === 'stock';
+// stocks per group in a list, and their median 1M performance
+function groupStats(list) {
+  const m = new Map();
+  list.forEach(r => { const k = gkey(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); });
+  const total = (DATA.meta.group_total || {})[GSET.grp] || null;
+  // the totals count stocks above the weekly floor, so the share does too
+  const floor = DATA.meta.weekly_floor || (DATA.meta.weekly || {}).min_market_cap || 1e9;
+  const out = [];
+  m.forEach((rows, k) => {
+    const pf = rows.map(r => r.pf).filter(isNum).sort((a, b) => a - b);
+    const tot = total && k !== 'Unknown' ? total[k] : null;
+    out.push({ k, n: rows.length, md: pf.length ? pf[Math.floor(pf.length / 2)] : null,
+      tot: tot || null, sh: tot ? Math.min(100, rows.filter(r => r.mc >= floor).length / tot * 100) : null });
+  });
+  const by = { n: g => g.n, sh: g => isNum(g.sh) ? g.sh : -1, md: g => isNum(g.md) ? g.md : -Infinity }[GSET.rank];
+  return out.sort((a, b) => by(b) - by(a) || b.n - a.n || a.k.localeCompare(b.k));
+}
 function filtered() {
+  const base = baseFiltered();
+  if (!grouping() || (GSET.min <= 1 && !GSEL.size)) return base;
+  const n = new Map();
+  base.forEach(r => n.set(gkey(r), (n.get(gkey(r)) || 0) + 1));
+  return base.filter(r => (!GSEL.size || GSEL.has(gkey(r))) && n.get(gkey(r)) >= GSET.min);
+}
+function baseFiltered() {
   const q = state.q.trim().toLowerCase();
   const cap = state.cap[state.ac] || 0;
   return classRows().filter(r =>
@@ -783,7 +899,8 @@ function cardHtml(r, n) {
   return `<article class="card">
     <div class="hd">
       <div class="id"><span class="no">${n}</span><span class="exch">${esc(exch)}</span><a class="tk" href="${link}" target="_blank" rel="noopener noreferrer">${esc(sym)}</a>${nw}
-        <div class="co" title="${esc(r.co)}">${esc(r.co)}${r.ct ? ` · ${esc(r.ct)}` : ''}</div></div>
+        <div class="co" title="${esc(r.co)}">${esc(r.co)}${r.ct ? ` · ${esc(r.ct)}` : ''}</div>
+        ${r.ac === 'stock' && r[GSET.grp] ? `<button type="button" class="ind" data-only="${esc(r[GSET.grp])}" title="Show only ${esc(r[GSET.grp])}">${esc(r[GSET.grp])}</button>` : ''}</div>
       <div class="q">${fmtPx(r.px)}<span class="cur">${esc(r.cur)}</span>${pctSpan(r.pf)}</div>
       <button type="button" class="star" data-star="${esc(r.t)}" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(r.t)} ${on ? 'from' : 'to'} watchlist">${on ? '★' : '☆'}</button>
     </div>
@@ -823,13 +940,86 @@ function setView(v) {
   render();
 }
 
+function renderGroups() {
+  const box = $('groups');
+  box.hidden = !grouping() || !classRows().length;
+  if (box.hidden) return;
+  const [one, many, Title] = GROUP_NAMES[GSET.grp];
+  document.querySelectorAll('#grpseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.grp === GSET.grp)));
+  $('g-rank').value = GSET.rank;
+  $('g-min').value = String(GSET.min);
+  const stats = groupStats(baseFiltered());
+  const big = stats.filter(g => g.n >= Math.max(GSET.min, 2)).length;
+  $('groups-h').textContent = `${Title === 'Industry' ? 'Industries' : 'Sectors'} in this list · ${stats.length} ${many}, ${big} with ${Math.max(GSET.min, 2)}+ stocks`;
+  const hasTot = stats.some(g => isNum(g.sh));
+  $('groups-note').textContent = `Click ${one === 'industry' ? 'an industry' : 'a sector'} to see only its stocks; click more to add them.` +
+    (hasTot ? ` Share = stocks in this list out of all the ${one}'s stocks of $${fmtCap(DATA.meta.weekly_floor || (DATA.meta.weekly || {}).min_market_cap || 1e9)}+ with volume over ${DATA.meta.min_volume.toLocaleString('en-US')}.` : '');
+  const max = Math.max(1, ...stats.map(g => g.n));
+  const shown = gShowAll ? stats : stats.filter((g, i) => i < GTOP || GSEL.has(g.k));
+  const head = `<div class="gcols"><span>${Title}</span><span>Stocks</span><span></span><span>${hasTot ? 'Share' : ''}</span><span>Median 1M</span></div>`;
+  const cols = Math.max(1, Math.min(shown.length, Math.floor(($('glist').clientWidth + 20) / 360)));
+  $('glist').innerHTML = Array.from({ length: cols }, () => head).join('') + shown.map(g => {
+    const sh = isNum(g.sh) ? `${g.sh < 10 ? g.sh.toFixed(1) : Math.round(g.sh)}%` : '';
+    const tip = `${g.k}: ${g.n} stocks in this list${g.tot ? ` of ${g.tot}` : ''}, median 1M ${fmtPct(g.md, true)}`;
+    return `<button type="button" class="grow${g.n < GSET.min ? ' dim' : ''}" data-g="${esc(g.k)}" aria-pressed="${GSEL.has(g.k)}" title="${esc(tip)}">` +
+      `<span class="nm">${esc(g.k)}</span><span class="gb"><i style="width:${(g.n / max * 100).toFixed(1)}%"></i></span>` +
+      `<span class="c">${g.n}</span><span class="sh">${sh}</span><span class="md ${isNum(g.md) && g.md < 0 ? 'neg' : ''}">${fmtPct(g.md, true)}</span></button>`;
+  }).join('');
+  $('g-more').hidden = stats.length <= GTOP;
+  $('g-more').textContent = gShowAll ? 'Show fewer' : `Show all ${stats.length} ${many}`;
+  $('g-clear').hidden = !GSEL.size;
+  box.open = GSET.open;
+}
+function pickGroup(k, only) {
+  if (only) { GSEL.clear(); GSEL.add(k); }
+  else GSEL.has(k) ? GSEL.delete(k) : GSEL.add(k);
+  state.page = 1; render();
+}
+
+// Pages hold whole groups when grouped, so an industry's stocks are never split across pages:
+// groups are added to a page until it has at least `size` stocks.
+function paginate(list, size, groups) {
+  if (!groups) {
+    const out = [];
+    for (let i = 0; i < Math.max(1, list.length); i += size) out.push([i, Math.min(list.length, i + size)]);
+    return out;
+  }
+  const out = [];
+  let i = 0, start = 0;
+  for (const g of groups) {
+    if (i - start >= size) { out.push([start, i]); start = i; }
+    i += g.n;
+  }
+  out.push([start, i]);
+  return out;
+}
+function groupHeader(g, tag) {
+  const share = isNum(g.sh) ? ` · <b>${g.sh < 10 ? g.sh.toFixed(1) : Math.round(g.sh)}%</b> of its ${g.tot} stocks of $${fmtCap(DATA.meta.weekly_floor || (DATA.meta.weekly || {}).min_market_cap || 1e9)}+` : '';
+  const only = GSEL.size === 1 && GSEL.has(g.k) ? '' : `<button type="button" data-only="${esc(g.k)}">Show only these</button>`;
+  return `<${tag} class="ghd"><h3>${esc(g.k)}</h3><span><b>${g.n}</b> stocks${share} · median 1M <b>${fmtPct(g.md, true)}</b></span>${only}</${tag}>`;
+}
+
 function render() {
-  const charts = state.view === 'charts', size = charts ? CHART_PAGE : PAGE;
-  const list = sorted(filtered());
-  const pages = Math.max(1, Math.ceil(list.length / size));
+  const charts = state.view === 'charts';
+  const size = charts ? (GSET.size === 's' ? CHART_PAGE * 2 : CHART_PAGE) : PAGE;
+  const grouped = GSET.by && grouping();
+  let list = sorted(filtered()), groups = null;
+  if (grouped) {
+    groups = groupStats(list);
+    const order = new Map(groups.map((g, i) => [g.k, i]));
+    list = list.map((r, i) => [r, i]).sort((a, b) => order.get(gkey(a[0])) - order.get(gkey(b[0])) || a[1] - b[1]).map(x => x[0]);
+  }
+  const bounds = paginate(list, size, groups);
+  const pages = bounds.length;
   state.page = Math.min(Math.max(1, state.page), pages);
-  const start = (state.page - 1) * size;
-  const slice = list.slice(start, start + size);
+  const [start, end] = bounds[state.page - 1];
+  const slice = list.slice(start, end);
+  const gmap = groups ? new Map(groups.map(g => [g.k, g])) : null;
+  // a header before the first stock of each group on this page
+  const withHeaders = (fn, tag) => slice.map((r, i) => {
+    const head = grouped && (i === 0 || gkey(slice[i - 1]) !== gkey(r)) ? fn(gmap.get(gkey(r))) : '';
+    return head + tag(r, start + i + 1);
+  }).join('');
 
   const cols = visibleCols();
   const { many, loosen } = CLASSES[state.ac];
@@ -839,15 +1029,22 @@ function render() {
   renderChips();
   document.querySelectorAll('#viewseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
   $('table').parentElement.hidden = charts;
-  $('grid').hidden = $('sort-ctl').hidden = !charts;
+  $('grid').hidden = $('sort-ctl').hidden = $('size-ctl').hidden = !charts;
+  $('grpby-ctl').hidden = !grouping();
+  $('grpby').checked = GSET.by;
+  $('grpby-l').textContent = GROUP_NAMES[GSET.grp][0];
+  $('csize').value = GSET.size;
+  renderGroups();
   if (charts) {
     fillSort();
     loadCharts();
-    $('grid').innerHTML = slice.length ? slice.map((r, i) => cardHtml(r, start + i + 1)).join('') : `<div class="empty">${empty}</div>`;
+    $('grid').classList.toggle('sm', GSET.size === 's');
+    $('grid').innerHTML = slice.length ? withHeaders(g => groupHeader(g, 'div'), cardHtml) : `<div class="empty">${empty}</div>`;
   } else {
     renderHead();
     $('body').innerHTML = slice.length
-      ? slice.map((r, i) => `<tr>${cols.map(c => CELLS[c.k](r, start + i + 1)).join('')}</tr>`).join('')
+      ? withHeaders(g => `<tr class="gtr"><td colspan="${cols.length}">${groupHeader(g, 'div')}</td></tr>`,
+          (r, n) => `<tr>${cols.map(c => CELLS[c.k](r, n)).join('')}</tr>`)
       : `<tr><td class="empty" colspan="${cols.length}">${empty}</td></tr>`;
   }
 
@@ -953,6 +1150,24 @@ function init() {
   $('grid').addEventListener('pointerdown', chartHover);
   $('grid').addEventListener('pointerleave', () => chartHover({ target: null }));
   document.querySelectorAll('#viewseg button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+  $('glist').addEventListener('click', e => { const b = e.target.closest('button[data-g]'); if (b) pickGroup(b.dataset.g, false); });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button[data-only]');
+    if (b) { pickGroup(b.dataset.only, true); $('groups').scrollIntoView({ block: 'nearest' }); }
+  });
+  document.querySelectorAll('#grpseg button').forEach(b => b.addEventListener('click', () => {
+    if (GSET.grp === b.dataset.grp) return;
+    GSET.grp = b.dataset.grp; GSEL.clear(); gShowAll = false; saveGset(); state.page = 1; render();
+  }));
+  $('g-rank').addEventListener('change', e => { GSET.rank = e.target.value; saveGset(); state.page = 1; render(); });
+  $('g-min').addEventListener('change', e => { GSET.min = +e.target.value; saveGset(); state.page = 1; render(); });
+  $('g-clear').addEventListener('click', () => { GSEL.clear(); state.page = 1; render(); });
+  $('g-more').addEventListener('click', () => { gShowAll = !gShowAll; renderGroups(); });
+  $('groups').addEventListener('toggle', () => { GSET.open = $('groups').open; saveGset(); });
+  $('grpby').addEventListener('change', e => { GSET.by = e.target.checked; saveGset(); state.page = 1; render(); });
+  $('csize').addEventListener('change', e => { GSET.size = e.target.value; saveGset(); state.page = 1; render(); });
+  let gw = 0;
+  window.addEventListener('resize', () => { const w = $('glist').clientWidth; if (Math.abs(w - gw) > 40) { gw = w; renderGroups(); } });
   $('sort').addEventListener('change', e => {
     const c = COLS.find(x => x.k === e.target.value);
     state.key = c.k; state.dir = c.sort === 'num' ? -1 : 1; state.page = 1; render();

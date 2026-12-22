@@ -262,6 +262,10 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
         "checked": checked,
         "min_market_cap": min_market_cap,
         "spx_50w": float((spx.iloc[-1] / spx.iloc[-1 - rsmod.RS_PERIOD] - 1) * 100) if spx is not None else None,
+        # stocks per industry and sector in the whole universe, so a page can show what share of
+        # an industry is in its list
+        "groups": {k: {str(n): int(v) for n, v in universe[col].value_counts().items()}
+                   for k, col in (("in", "industry"), ("se", "sector"))},
         **load_stats,
     }
     flips_df, rs_df, sup_df = pd.DataFrame(flips), pd.DataFrame(rs_rows), pd.DataFrame(sup_rows)

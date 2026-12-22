@@ -416,6 +416,7 @@ def render_vstop_html(weekly: dict | None, links: list[dict] | None, path: str) 
     }
     view = with_weekly(view, weekly)
     meta["charts"] = write_charts(path, view, weekly)
+    meta["group_total"] = weekly["info"].get("groups") if weekly else None
     return fill_template(meta, view)
 
 
@@ -443,6 +444,7 @@ def render_rs_html(weekly: dict | None, links: list[dict] | None, path: str) -> 
     }
     view = with_weekly(view, weekly)
     meta["charts"] = write_charts(path, view, weekly)
+    meta["group_total"] = weekly["info"].get("groups") if weekly else None
     return fill_template(meta, view)
 
 
@@ -475,6 +477,7 @@ def render_support_html(weekly: dict | None, links: list[dict] | None, path: str
     }
     view = with_weekly(view, weekly)
     meta["charts"] = write_charts(path, view, weekly)
+    meta["group_total"] = weekly["info"].get("groups") if weekly else None
     return fill_template(meta, view)
 
 
@@ -528,6 +531,7 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: dict,
     }
     view = with_weekly(view, weekly)
     meta["charts"] = write_charts(path, view, weekly)
+    meta["group_total"] = weekly["info"].get("groups") if weekly else None
     return fill_template(meta, view)
 
 
