@@ -150,7 +150,47 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
 .setup .note { color: var(--muted); font-size: 12px; }
 .setup .note[data-kind="err"] { color: var(--down); }
 
+/* filter chips, watchlist stars, "new" dots, mini charts */
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.chip { height: 26px; border-radius: 13px; padding: 0 11px; font-size: 12px; color: var(--muted); }
+.chip .n { font-size: 11px; margin-left: 5px; opacity: 0.8; font-family: var(--font-num); }
+.chip[aria-pressed="true"] { border-color: var(--link); color: var(--link); }
+.chips .spacer { margin-left: auto; }
+.star { border: 0; background: none; height: 22px; width: 22px; padding: 0; color: var(--muted); font-size: 15px; line-height: 1; }
+.star:hover:not(:disabled) { background: none; color: var(--fg); }
+.star[aria-pressed="true"] { color: #e8a33c; }
+.newdot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--link); margin-left: 6px; vertical-align: 1px; }
+td.spk { padding-block: 0; }
+td.spk svg { display: block; overflow: visible; }
+.spk .lvl { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
+
+/* market-wide chart and track record, on the weekly pages */
+.insights { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.panel { border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 10px 12px; min-width: 0; }
+.panel h2, .panel summary { margin: 0; font-size: 12px; font-weight: 600; color: var(--fg); }
+.breadth { position: relative; flex: 1 1 440px; max-width: 660px; }
+.breadth .head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.breadth .now { font: 500 12px var(--font-num); color: var(--fg); white-space: nowrap; }
+.breadth svg { display: block; width: 100%; height: auto; margin-top: 6px; }
+.breadth .ax { fill: var(--muted); font: 10px var(--font-num); }
+.breadth .grid { stroke: var(--line); stroke-width: 1; }
+.breadth .line { fill: none; stroke: var(--link); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.breadth .dot { fill: var(--link); stroke: var(--panel); stroke-width: 2; }
+.breadth .cross { stroke: var(--muted); stroke-width: 1; }
+.breadth .tip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--line); border-radius: 4px;
+  padding: 4px 8px; font: 12px var(--font-num); white-space: nowrap; transform: translate(-50%, -100%); }
+.track { flex: 1 1 100%; }
+.track summary { cursor: pointer; }
+.track .tbl { overflow-x: auto; margin-top: 8px; }
+.track table { width: auto; font-size: 12px; }
+.track th, .track td { height: 24px; padding: 0 8px; }
+.track thead th { cursor: default; height: 26px; }
+.track td b { font-weight: 500; color: var(--fg); }
+.pnote { color: var(--muted); font-size: 11px; margin: 6px 0 0; max-width: 90ch; }
+
 @media (max-width: 640px) {
+  .seg { max-width: 100%; overflow-x: auto; }
+  .seg button { flex: none; }
   .runbox { align-items: flex-start; }
   .runrow { justify-content: flex-start; }
   #runstatus { text-align: left; }
@@ -196,6 +236,20 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
     <p class="note">Or <a id="wf-link" target="_blank" rel="noopener noreferrer">run it on GitHub</a> and reload this page when it finishes.</p>
   </section>
 
+  <div class="insights" id="insights" hidden>
+    <section class="panel breadth" id="breadth" aria-labelledby="breadth-h">
+      <div class="head"><h2 id="breadth-h"></h2><span class="now" id="breadth-now"></span></div>
+      <svg id="breadth-svg" viewBox="0 0 600 120" role="img"></svg>
+      <div class="tip" id="breadth-tip" hidden></div>
+      <p class="pnote" id="breadth-note"></p>
+    </section>
+    <details class="panel track" id="track">
+      <summary id="track-h">How this signal did</summary>
+      <div class="tbl"><table><thead id="track-head"></thead><tbody id="track-body"></tbody></table></div>
+      <p class="pnote" id="track-note"></p>
+    </details>
+  </div>
+
   <div class="bar">
     <div class="seg" id="acseg" role="group" aria-label="Asset class">
       <button type="button" id="ac-stock" data-ac="stock" aria-pressed="true">Stocks<span class="n" id="n-stock"></span></button>
@@ -218,9 +272,15 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
       <button type="button" data-wk="vs" aria-pressed="false">VStop<span class="n" id="n-sp-vs"></span></button>
     </div>
     <div class="count" id="count" aria-live="polite"></div>
-    <label class="ctl" for="bar" id="bar-ctl">1M performance
-      <select id="bar"><option value="perf"></option><option value="spx">Beats SPX</option></select>
+    <label class="ctl" for="bar" id="bar-ctl">Performance
+      <select id="bar">
+        <option value="perf"></option>
+        <option value="1m">Beats SPX, 1M</option>
+        <option value="3m">Beats SPX, 3M</option>
+        <option value="6m">Beats SPX, 6M</option>
+      </select>
     </label>
+    <label class="ctl" for="sma20" id="sma-ctl"><input type="checkbox" id="sma20" checked> Close &gt; SMA20</label>
     <label class="ctl" for="mc" id="mc-ctl"><span id="mc-label">Market cap</span>
       <select id="mc">
         <option value="0">All</option>
@@ -245,6 +305,8 @@ button.primary:hover:not(:disabled) { background: var(--link); filter: brightnes
     </div>
   </div>
 
+  <div class="chips" id="chips" role="group" aria-label="Show only"></div>
+
   <div class="tablebox">
     <table id="table">
       <colgroup id="cols"></colgroup>
@@ -264,6 +326,7 @@ const PAGE = 50;
 const PAGE_ID = DATA.meta.page || 'momentum';
 const COLS = [
   { k: 'no', label: 'No.', cls: 'n', sort: false },
+  { k: 'wl', label: '<span aria-label="Watchlist">★</span>', sort: false, w: 44, tip: 'Your watchlist, saved in this browser. Tap a star to add or remove a stock' },
   { k: 't', label: 'Ticker', sort: 'str' },
   { k: 'co', label: 'Company', names: { etf: 'Fund', crypto: 'Pair' }, sort: 'str' },
   { k: 'se', label: 'Sector', sort: 'str', only: ['stock'] },
@@ -274,15 +337,17 @@ const COLS = [
   { k: 'mc', label: 'Market Cap', names: { etf: 'AUM' }, cls: 'n', sort: 'num', only: ['stock', 'etf'], tip: 'In USD' },
   { k: 'er', label: 'Expense', cls: 'n', sort: 'num', only: ['etf'], tip: 'Expense ratio, % per year' },
   { k: 'px', label: 'Price', cls: 'n', sort: 'num', tip: 'Last close, in the quote currency' },
+  { k: 'spk', label: '1Y', sort: false, only: ['stock'], weekly: true, w: 96, tip: 'Weekly closes over the last year. The dashed line is the support level or the VStop on those pages' },
   { k: 'vst', label: 'VStop', cls: 'n', sort: 'num', pg: 'vstop', tip: 'Weekly Volatility Stop level now, in the quote currency' },
   { k: 'vsd', label: 'vs VStop', cls: 'n', sort: 'num', pg: 'vstop', tip: 'Latest close above the stop, in %. Negative means it has turned down again' },
   { k: 'fw', label: 'Flip Week', cls: 'n', sort: 'num', pg: 'vstop', tip: 'Change in the week the stop turned up, in %' },
   { k: 'wb', label: 'Weeks Down', cls: 'n', sort: 'num', pg: 'vstop', tip: 'How many weeks the stop had been pointing down before it turned up' },
-  { k: 'rs', label: 'RS 50W', cls: 'n', sort: 'num', pg: 'rs', tip: 'Relative strength vs SPX on weekly bars, period 50: (close / close 50 weeks ago) ÷ (SPX / SPX 50 weeks ago) − 1, as in TradingView\'s RS indicator. 0.25 means 25% better than the S&P 500' },
+  { k: 'rs', label: 'RS 50W', cls: 'n', sort: 'num', only: ['stock'], weekly: true, tip: 'Relative strength vs SPX on weekly bars, period 50: (close / close 50 weeks ago) ÷ (SPX / SPX 50 weeks ago) − 1, as in TradingView\'s RS indicator. 0.25 means 25% better than the S&P 500' },
   { k: 'rsp', label: 'RS Prev Week', cls: 'n', sort: 'num', pg: 'rs', tip: 'The same RS one weekly bar earlier' },
   { k: 'wa', label: 'Weeks > 0', cls: 'n', sort: 'num', pg: 'rs', tip: 'How many weekly bars in a row RS has been above zero, this one included' },
   { k: 'p50', label: '50W Perf', cls: 'n', sort: 'num', pg: 'rs', tip: 'Price change over the same 50 weeks, in the quote currency' },
-  { k: 'sk', label: 'Support', sort: 'str', pg: 'support', tip: 'Kinds of support the price is at. Swing low ×N: a level made of N weekly swing lows. Breakout retest: an old swing high it broke above. 50D / 200D: a rising moving average. VStop: the rising weekly Volatility Stop' },
+  { k: 'vu', label: 'VStop', sort: 'str', only: ['stock'], weekly: true, pg: ['momentum', 'rs', 'support'], tip: 'Direction of the weekly Volatility Stop (20, 2×) now' },
+  { k: 'sk', label: 'Support', sort: 'str', only: ['stock'], weekly: true, tip: 'Kinds of support the price is at now. Swing low ×N: a level made of N weekly swing lows. Breakout retest: an old swing high it broke above. 50D / 200D: a rising moving average. VStop: the rising weekly Volatility Stop' },
   { k: 'sl', label: 'Level', cls: 'n', sort: 'num', pg: 'support', tip: 'The support level nearest the price (of the chosen kind), in the quote currency' },
   { k: 'sd', label: 'Above Level', cls: 'n', sort: 'num', pg: 'support', tip: 'How far the latest close is above the level, in weekly ATRs. 0 means right on it' },
   { k: 'cf', label: 'Confluence', cls: 'n', sort: 'num', pg: 'support', tip: 'How many of the four kinds of support the price is at now' },
@@ -290,7 +355,9 @@ const COLS = [
   { k: 'pb', label: 'Pullback', cls: 'n', sort: 'num', pg: 'support', tip: 'Latest close below the highest high of the last 13 weeks, in %' },
   { k: 'dq', label: 'Data', sort: 'str', pg: ['vstop', 'rs', 'support'], tip: 'OK: the weekly history used here matches TradingView (ATR within 3%). Check: Yahoo\'s history differs, so the value may not match TradingView\'s chart' },
   { k: 'pf', label: '1M Perf', cls: 'n', sort: 'num', tip: 'Performance over the last month (Perf.1M), in the quote currency' },
-  { k: 'vs', label: 'vs SPX', cls: 'n', sort: 'num', only: ['etf'], tip: '1M performance in USD minus the S&P 500\'s, in percentage points' },
+  { k: 'p3', label: '3M Perf', cls: 'n', sort: 'num', only: ['etf'], tip: 'Performance over the last 3 months, in the quote currency' },
+  { k: 'p6', label: '6M Perf', cls: 'n', sort: 'num', only: ['etf'], tip: 'Performance over the last 6 months, in the quote currency' },
+  { k: 'vs', label: 'vs SPX', cls: 'n', sort: 'num', only: ['etf'], tip: 'Performance in USD minus the S&P 500\'s over the chosen period, in percentage points' },
   { k: 'hi', pg: 'momentum', label: 'Below 52W High', cls: 'n', sort: 'num', tip: '(52-week high / close − 1) × 100' },
   { k: 's20', pg: 'momentum', label: 'vs SMA20', cls: 'n', sort: 'num', tip: 'Close above the 20-day SMA, in %' },
   { k: 's200', pg: 'momentum', label: 'vs SMA200', cls: 'n', sort: 'num', tip: 'Close above the 200-day SMA, in %' },
@@ -300,13 +367,15 @@ const ALL_ROWS = DATA.rows.map(r => ({ ...r, ac: r.ac || 'stock' }));
 const $ = id => document.getElementById(id);
 const CLASSES = {
   stock: { many: 'stocks', search: 'Search ticker or company', loosen: 'Lower the market cap or clear the search.' },
-  etf: { many: 'ETFs', search: 'Search ticker or fund', loosen: 'Lower the AUM, switch 1M performance to Beats SPX, or clear the search.' },
+  etf: { many: 'ETFs', search: 'Search ticker or fund', loosen: 'Lower the AUM, switch Performance to Beats SPX, untick Close > SMA20, or clear the search.' },
   crypto: { many: 'crypto pairs', search: 'Search pair', loosen: 'Clear the exchange or the search.' },
 };
 const classFromHash = () => CLASSES[location.hash.slice(1)] ? location.hash.slice(1) : 'stock';
-const state = { ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : 'done', key: { vstop: 'mc', rs: 'rs', support: 'cf' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
+const HAS_WEEKLY = ALL_ROWS.some(r => r.vu != null);
+const state = { chips: new Set(), etfSma: true, ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : 'done', key: { vstop: 'mc', rs: 'rs', support: 'cf' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
 // ETF rows include funds that only beat SPX, so they need the chosen 1M rule applied here
-const passesBar = (r, bar) => r.ac !== 'etf' || (bar === 'spx' ? r.vs > 0 : r.pf > DATA.meta.min_perf);
+const passesBar = (r, bar) => r.ac !== 'etf' || ((!state.etfSma || r.s20 > 0) &&
+  (bar === 'perf' ? r.pf > DATA.meta.min_perf : r['vs' + bar[0]] > 0));
 const passesWeek = (r, wk) => PAGE_ID === 'vstop' ? r.wk === wk : PAGE_ID === 'rs' ? wk === 'all' || r.nw
   : PAGE_ID === 'support' ? wk === 'all' || isNum(r['l' + wk]) : true;
 // the support page shows the level of the chosen kind, or the nearest one under "All"
@@ -318,7 +387,36 @@ function pickSupportLevels(wk) {
   });
 }
 const classRows = () => ALL_ROWS.filter(r => r.ac === state.ac && passesBar(r, state.bar) && passesWeek(r, state.wk));
-const hasCol = c => (!c.only || c.only.includes(state.ac)) && (!c.pg || [].concat(c.pg).includes(PAGE_ID));
+const hasCol = c => (!c.only || c.only.includes(state.ac)) && (!c.pg || [].concat(c.pg).includes(PAGE_ID)) && (!c.weekly || HAS_WEEKLY);
+
+// ---- Watchlist (shared by every page) and "new since your last visit" (per page), kept in this browser ----
+const WL_KEY = 'watchlist';
+const WL = new Set((() => { try { return JSON.parse(localStorage.getItem(WL_KEY)) || []; } catch { return []; } })());
+const saveWl = () => { try { localStorage.setItem(WL_KEY, JSON.stringify([...WL])); } catch {} };
+// A row is new when it wasn't on this page the last time you opened an earlier run. Reloading the
+// same run keeps comparing with that earlier run.
+const NEW = (() => {
+  try {
+    const key = `seen:${PAGE_ID}`, cur = ALL_ROWS.map(r => r.t);
+    const saved = JSON.parse(localStorage.getItem(key) || 'null');
+    const prev = !saved ? null : saved.gen === DATA.meta.generated ? saved.prev : saved.cur;
+    localStorage.setItem(key, JSON.stringify({ gen: DATA.meta.generated, cur, prev }));
+    if (!prev) return new Set();
+    const before = new Set(prev);
+    return new Set(cur.filter(t => !before.has(t)));
+  } catch { return new Set(); }
+})();
+// Chips narrow the list further; several together must all hold. The weekly ones need weekly
+// history, which only stocks of $1B+ have.
+const CHIPS = [
+  { k: 'rs', label: 'RS > 0', weekly: true, tip: 'Weekly RS vs SPX (50) above zero', test: r => r.rs > 0, skip: 'rs' },
+  { k: 'vu', label: 'VStop up', weekly: true, tip: 'Weekly VStop pointing up', test: r => r.vu === true },
+  { k: 'sp', label: 'At support', weekly: true, tip: 'At a support level now (see the At Support page)', test: r => !!r.sk, skip: 'support' },
+  { k: 'wl', label: '★ Watchlist', tip: 'Only stocks you starred', test: r => WL.has(r.t) },
+  { k: 'nw', label: 'New', tip: 'Only rows that weren\'t here the last time you opened this page', test: r => NEW.has(r.t) },
+];
+const chipShown = c => (!c.weekly || (HAS_WEEKLY && state.ac === 'stock')) && c.skip !== PAGE_ID;
+const passesChips = r => CHIPS.every(c => !state.chips.has(c.k) || !chipShown(c) || c.test(r));
 const visibleCols = () => COLS.filter(hasCol);
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -346,6 +444,7 @@ function filtered() {
   const q = state.q.trim().toLowerCase();
   const cap = state.cap[state.ac] || 0;
   return classRows().filter(r =>
+    passesChips(r) &&
     (cap === 0 || (isNum(r.mc) && r.mc >= cap)) &&
     (!state.ex || r.ex === state.ex) &&
     (!state.cn || r.ct === state.cn) &&
@@ -395,7 +494,7 @@ function applyWidths() {
   table.classList.toggle('sized', !!saved);
   if (!saved) { $('cols').innerHTML = ''; table.style.width = ''; return; }
   // 110 covers a column added to the page after the widths were saved
-  const px = visibleCols().map(c => isNum(saved[c.k]) ? clampW(saved[c.k]) : 110);
+  const px = visibleCols().map(c => isNum(saved[c.k]) ? clampW(saved[c.k]) : clampW(c.w || 110));
   $('cols').innerHTML = px.map(w => `<col style="width:${w}px">`).join('');
   table.style.width = `${px.reduce((a, b) => a + b, 0)}px`;
 }
@@ -460,13 +559,38 @@ function bindResize() {
 }
 
 const fmtRs = v => isNum(v) ? (Math.abs(v) < 0.005 ? 0 : v).toFixed(2) : '–';  // no "-0.00"
+// mini chart: `spk` holds one character per weekly close, 0-63 between the year's low (slo) and high (shi)
+const SPK = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+function sparkCell(r) {
+  if (!r.spk || r.spk.length < 2) return '<td class="dim">–</td>';
+  const W = 76, H = 20, n = r.spk.length, lv = [...r.spk].map(ch => SPK.indexOf(ch));
+  const y = v => (H - 2 - v / 63 * (H - 4)).toFixed(1);
+  const pts = lv.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${y(v)}`).join(' ');
+  const span = r.shi - r.slo, price = v => r.slo + v / 63 * span;
+  const chg = isNum(span) ? (price(lv[n - 1]) / price(lv[0]) - 1) * 100 : null;
+  const level = PAGE_ID === 'support' ? r.sl : PAGE_ID === 'vstop' ? r.vst : null;
+  let line = '';
+  if (isNum(level) && span > 0) {
+    const v = (level - r.slo) / span * 63;
+    if (v > -10 && v < 73) line = `<line class="lvl" x1="0" x2="${W}" y1="${y(Math.max(0, Math.min(63, v)))}" y2="${y(Math.max(0, Math.min(63, v)))}"/>`;
+  }
+  const label = `Weekly closes over the last year${isNum(chg) ? `, ${fmtPct(chg, true)}` : ''}`;
+  return `<td class="spk" title="${esc(label)}"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${line}<polyline points="${pts}" fill="none" stroke="var(--${chg >= 0 ? 'up' : 'down'})" stroke-width="1.5" stroke-linejoin="round"/></svg></td>`;
+}
+
 const pctCell = v => `<td class="n ${isNum(v) && v < 0 ? 'neg' : ''}">${fmtPct(v, true)}</td>`;
 const CELLS = {
   no: (r, n) => `<td class="n dim">${n}</td>`,
+  wl: r => { const on = WL.has(r.t); return `<td><button type="button" class="star" data-star="${esc(r.t)}" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(r.t)} ${on ? 'from' : 'to'} watchlist">${on ? '★' : '☆'}</button></td>`; },
+  spk: r => sparkCell(r),
+  vu: r => r.vu == null ? '<td class="dim">–</td>' : r.vu ? '<td class="pf">Up</td>' : '<td class="neg">Down</td>',
+  p3: r => pctCell(r.p3),
+  p6: r => pctCell(r.p6),
   t: r => {
     const [exch, sym] = r.t.split(':');
     const link = `https://www.tradingview.com/symbols/${encodeURIComponent(exch)}-${encodeURIComponent(sym)}/`;
-    return `<td><span class="exch">${esc(exch)}</span><a class="tk" href="${link}" target="_blank" rel="noopener noreferrer">${esc(sym)}</a></td>`;
+    const nw = NEW.has(r.t) ? '<span class="newdot" title="New since your last visit"></span>' : '';
+    return `<td><span class="exch">${esc(exch)}</span><a class="tk" href="${link}" target="_blank" rel="noopener noreferrer">${esc(sym)}</a>${nw}</td>`;
   },
   co: r => `<td class="co" title="${esc(r.co)}">${esc(r.co)}</td>`,
   se: r => `<td class="sec dim">${esc(r.se) || '–'}</td>`,
@@ -488,11 +612,11 @@ const CELLS = {
   wb: r => `<td class="n">${fmtInt(r.wb)}</td>`,
   dq: r => r.dq === 'OK' ? '<td class="dim">OK</td>'
     : `<td class="neg" title="Weekly ATR differs from TradingView's by ${esc(fmtPct(r.dqg, true))}">Check</td>`,
-  rs: r => `<td class="n ${isNum(r.rs) && r.rs < 0 ? 'neg' : 'pf'}">${fmtRs(r.rs)}</td>`,
+  rs: r => `<td class="n ${!isNum(r.rs) ? 'dim' : r.rs < 0 ? 'neg' : 'pf'}">${fmtRs(r.rs)}</td>`,
   rsp: r => `<td class="n ${isNum(r.rsp) && r.rsp < 0 ? 'neg' : ''}">${fmtRs(r.rsp)}</td>`,
   wa: r => `<td class="n">${fmtInt(r.wa)}</td>`,
   p50: r => pctCell(r.p50),
-  sk: r => `<td class="sec">${esc(r.sk)}</td>`,
+  sk: r => r.sk ? `<td class="sec">${esc(r.sk)}</td>` : '<td class="dim">–</td>',
   sl: r => `<td class="n">${fmtPx(r.sl)}</td>`,
   sd: r => `<td class="n">${isNum(r.sd) ? r.sd.toFixed(2) + ' ATR' : '–'}</td>`,
   cf: r => `<td class="n">${fmtInt(r.cf)}</td>`,
@@ -517,6 +641,7 @@ function render() {
   const empty = classRows().length === 0
     ? `No ${many} pass the screen in this run.` : `No ${many} match these filters. ${loosen}`;
   renderRules();
+  renderChips();
   $('body').innerHTML = slice.length
     ? slice.map((r, i) => `<tr>${cols.map(c => CELLS[c.k](r, start + i + 1)).join('')}</tr>`).join('')
     : `<tr><td class="empty" colspan="${cols.length}">${empty}</td></tr>`;
@@ -544,29 +669,32 @@ function render() {
 function renderRules() {
   const m = DATA.meta;
   if (PAGE_ID === 'vstop') {
-    const v = m.vstop;
+    const v = m.vstop, w = m.weekly;
     $('rules').innerHTML =
-      `Weekly <b>Volatility Stop</b> (length <b>${v.length}</b>, close, <b>${v.multiplier}×</b> ATR) just turned up · market cap ≥ <b>$${fmtCap(v.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${v.checked.toLocaleString('en-US')}</b> of ${v.universe.toLocaleString('en-US')} stocks`;
+      `Weekly <b>Volatility Stop</b> (length <b>${v.length}</b>, close, <b>${v.multiplier}×</b> ATR) just turned up · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
     return;
   }
   if (PAGE_ID === 'support') {
-    const v = m.support, share = v.checked ? v.at_support / v.checked * 100 : 0;
+    const v = m.support, w = m.weekly, share = w.checked ? ALL_ROWS.length / w.checked * 100 : 0;
     $('rules').innerHTML =
-      `<b>${v.at_support.toLocaleString('en-US')}</b> of ${v.checked.toLocaleString('en-US')} stocks (<b>${share.toFixed(1)}%</b>) are at support · pulled back ≥ <b>${v.pullback_atr}</b> weekly ATR from the ${v.pullback_weeks}-week high to a swing low, an old high it broke out above, a rising <b>50D</b> or <b>200D</b> SMA, or a rising weekly <b>VStop</b> · close within <b>${v.near_atr}</b> ATR above it, or tested and held this week · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(v.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b>`;
+      `<b>${ALL_ROWS.length.toLocaleString('en-US')}</b> of ${w.checked.toLocaleString('en-US')} stocks (<b>${share.toFixed(1)}%</b>) are at support · pulled back ≥ <b>${v.pullback_atr}</b> weekly ATR from the ${v.pullback_weeks}-week high to a swing low, an old high it broke out above, a rising <b>50D</b> or <b>200D</b> SMA, or a rising weekly <b>VStop</b> · close within <b>${v.near_atr}</b> ATR above it, or tested and held this week · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b>`;
     return;
   }
   if (PAGE_ID === 'rs') {
-    const v = m.rs;
-    const spx = isNum(v.spx_50w) ? ` (SPX <b>${fmtPct(v.spx_50w, true)}</b> over 50 weeks)` : '';
+    const v = m.rs, w = m.weekly;
+    const spx = isNum(w.spx_50w) ? ` (SPX <b>${fmtPct(w.spx_50w, true)}</b> over 50 weeks)` : '';
     const when = state.wk === 'new' ? ' · crossed above 0 on the latest weekly bar' : '';
     $('rules').innerHTML =
-      `Weekly <b>RS</b> vs <b>${esc(v.benchmark)}</b>, period <b>${v.period}</b> &gt; <b>0</b>${spx}${when} · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(v.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${v.checked.toLocaleString('en-US')}</b> of ${v.universe.toLocaleString('en-US')} stocks`;
+      `Weekly <b>RS</b> vs <b>${esc(v.benchmark)}</b>, period <b>${v.period}</b> &gt; <b>0</b>${spx}${when} · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
     return;
   }
-  const beats = state.ac === 'etf' && state.bar === 'spx';
-  const spx = state.ac === 'etf' && isNum(m.spx_1m) ? ` (SPX <b>${fmtPct(m.spx_1m, true)}</b>)` : '';
+  const etf = state.ac === 'etf', per = etf && state.bar !== 'perf' ? state.bar : '1m';
+  const spxv = (m.spx || {})[per];
+  const spx = etf && isNum(spxv) ? ` (SPX <b>${fmtPct(spxv, true)}</b>)` : '';
+  const perf = etf && state.bar !== 'perf' ? `${per.toUpperCase()} performance in USD beats <b>SPX</b>` : `1M performance &gt; <b>${m.min_perf}%</b>`;
+  const smas = etf && !state.etfSma ? 'close &gt; <b>SMA200</b>' : 'close &gt; <b>SMA20</b> and <b>SMA200</b>';
   $('rules').innerHTML =
-    `Within <b>${m.max_below_high}%</b> of 52-week high · 1M performance ${beats ? 'in USD beats <b>SPX</b>' : `&gt; <b>${m.min_perf}%</b>`}${spx} · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · close &gt; <b>SMA20</b> and <b>SMA200</b>`;
+    `Within <b>${m.max_below_high}%</b> of 52-week high · ${perf}${spx} · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · ${smas}`;
 }
 
 function init() {
@@ -599,11 +727,26 @@ function init() {
   const when = new Date(m.generated);
   $('asof').textContent = `Data pulled ${isNaN(when) ? m.generated
     : when.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
-  $('bar').options[0].textContent = `> ${m.min_perf}%`;
-  $('bar').options[1].disabled = !isNum(m.spx_1m);
+  $('bar').options[0].textContent = `> ${m.min_perf}% in 1M`;
+  ['1m', '3m', '6m'].forEach((k, i) => { $('bar').options[i + 1].disabled = !isNum((m.spx || {})[k]); });
+  $('sma20').addEventListener('change', e => { state.etfSma = e.target.checked; refreshEtfCount(); setClass(state.ac, false); });
+  $('chips').addEventListener('click', e => {
+    const b = e.target.closest('button[data-chip]');
+    if (b) { const k = b.dataset.chip; state.chips.has(k) ? state.chips.delete(k) : state.chips.add(k); state.page = 1; render(); return; }
+    if (e.target.closest('#csv')) downloadCsv();
+  });
+  $('body').addEventListener('click', e => {
+    const b = e.target.closest('button[data-star]');
+    if (!b) return;
+    const t = b.dataset.star;
+    WL.has(t) ? WL.delete(t) : WL.add(t);
+    saveWl(); render();
+  });
+  renderInsights();
   Object.keys(CLASSES).forEach(ac => {
     $(`n-${ac}`).textContent = ALL_ROWS.filter(r => r.ac === ac && passesBar(r, 'perf')).length.toLocaleString('en-US');
   });
+  setBar('perf');
   if (m.min_market_cap != null) {
     const sel = $('mc'); const v = String(m.min_market_cap);
     if (![...sel.options].some(o => o.value === v)) {
@@ -613,7 +756,7 @@ function init() {
   }
 
   $('mc').addEventListener('change', e => { state.cap[state.ac] = +e.target.value; state.page = 1; render(); });
-  $('bar').addEventListener('change', e => { state.bar = e.target.value; setClass(state.ac, false); });
+  $('bar').addEventListener('change', e => { setBar(e.target.value); refreshEtfCount(); setClass(state.ac, false); });
   $('ex').addEventListener('change', e => { state.ex = e.target.value; state.page = 1; render(); });
   $('cn').addEventListener('change', e => { state.cn = e.target.value; state.page = 1; render(); });
   $('q').addEventListener('input', e => { state.q = e.target.value; state.page = 1; render(); });
@@ -647,12 +790,141 @@ function fillMenu(sel, rows, field) {
   sel.value = '';
 }
 
+// ETFs: the chosen comparison with SPX fills the "vs SPX" column
+function setBar(bar) {
+  state.bar = bar;
+  const per = bar === 'perf' ? '1m' : bar;
+  ALL_ROWS.forEach(r => { if (r.ac === 'etf') r.vs = r['vs' + per[0]]; });
+  COLS.find(c => c.k === 'vs').label = `vs SPX ${per.toUpperCase()}`;
+}
+function refreshEtfCount() {
+  $('n-etf').textContent = ALL_ROWS.filter(r => r.ac === 'etf' && passesBar(r, state.bar)).length.toLocaleString('en-US');
+}
+
+function renderChips() {
+  const base = classRows();
+  const html = CHIPS.filter(chipShown).map(c => {
+    const n = base.filter(c.test).length;
+    return `<button type="button" class="chip" data-chip="${c.k}" aria-pressed="${state.chips.has(c.k)}" title="${esc(c.tip)}">${esc(c.label)}<span class="n">${n.toLocaleString('en-US')}</span></button>`;
+  }).join('');
+  $('chips').innerHTML = `<span>Only:</span>${html}<span class="spacer"></span><button type="button" id="csv" title="Every row that matches your filters, not just this page">Download CSV</button>`;
+}
+
+function downloadCsv() {
+  const cols = visibleCols().filter(c => !['no', 'wl', 'spk'].includes(c.k));
+  const label = c => (c.names?.[state.ac] ?? c.label).replace(/<[^>]*>/g, '');
+  const cell = v => {
+    if (v == null || (typeof v === 'number' && !isFinite(v))) return '';
+    const s = String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [cols.map(c => cell(label(c))).join(',')];
+  if (cols.some(c => c.k === 'px')) lines[0] += ',Currency';
+  sorted(filtered()).forEach(r => {
+    let line = cols.map(c => cell(c.k === 'vu' && r.vu != null ? (r.vu ? 'Up' : 'Down') : r[c.k])).join(',');
+    if (cols.some(c => c.k === 'px')) line += ',' + cell(r.cur);
+    lines.push(line);
+  });
+  const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${PAGE_ID}${PAGE_ID === 'momentum' ? '-' + state.ac : ''}-${String(DATA.meta.generated).slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ---- Market-wide share over time (weekly pages) ----
+const BREADTH = {
+  vstop: { key: 'vu', title: 'Share of stocks with the weekly VStop up' },
+  rs: { key: 'rs', title: 'Share of stocks with RS vs SPX above 0' },
+  support: { key: 'sp', title: 'Share of stocks at support' },
+};
+const fmtWeek = w => new Date(w + 'T00:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+function renderInsights() {
+  const cfg = BREADTH[PAGE_ID], b = DATA.meta.breadth, t = DATA.meta.track;
+  if (!cfg || (!b && !t)) return;
+  $('insights').hidden = false;
+  if (b) {
+    renderBreadth(cfg, b);
+    let tm = null, lastW = $('breadth-svg').getBoundingClientRect().width;
+    window.addEventListener('resize', () => {
+      clearTimeout(tm);
+      tm = setTimeout(() => { const w = $('breadth-svg').getBoundingClientRect().width; if (Math.abs(w - lastW) > 4) { lastW = w; renderBreadth(cfg, b); } }, 150);
+    });
+  } else $('breadth').hidden = true;
+  if (t) renderTrack(t); else $('track').hidden = true;
+}
+function renderBreadth(cfg, b) {
+  const pts = b.weeks.filter(p => isNum(p[cfg.key])).map(p => ({ w: p.w, v: p[cfg.key], live: false }));
+  if (b.now && isNum(b.now[cfg.key]) && !pts.some(p => p.w === b.now.w)) pts.push({ w: b.now.w, v: b.now[cfg.key], live: true });
+  if (pts.length < 2) { $('breadth').hidden = true; return; }
+  $('breadth-h').textContent = cfg.title;
+  const last = pts[pts.length - 1];
+  $('breadth-now').textContent = `${last.live ? 'This week so far' : fmtWeek(last.w)}: ${last.v.toFixed(1)}%`;
+  const el = $('breadth-svg');
+  // drawn at the panel's own width, so text keeps its size on a phone
+  const W = Math.round(Math.max(280, el.getBoundingClientRect().width || 600)), H = 120, L = 34, R = 8, T = 8, B = 18;
+  el.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const vmax = cfg.key === 'sp' ? Math.max(10, Math.ceil(Math.max(...pts.map(p => p.v)) / 10) * 10) : 100;
+  const x = i => L + i / (pts.length - 1) * (W - L - R), y = v => T + (1 - v / vmax) * (H - T - B);
+  const ticks = [0, vmax / 2, vmax];
+  let svg = ticks.map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${v}%</text>`).join('');
+  [0, Math.floor((pts.length - 1) / 2), pts.length - 1].forEach((i, j) => {
+    const d = new Date(pts[i].w + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    svg += `<text class="ax" x="${x(i)}" y="${H - 4}" text-anchor="${['start', 'middle', 'end'][j]}">${d}</text>`;
+  });
+  svg += `<polyline class="line" points="${pts.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ')}"/>`;
+  svg += `<circle class="dot" cx="${x(pts.length - 1)}" cy="${y(last.v)}" r="4"/>`;
+  svg += `<line class="cross" id="bx" y1="${T}" y2="${H - B}" visibility="hidden"/><circle class="dot" id="bd" r="4" visibility="hidden"/>`;
+  svg += `<rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" id="bhit"/>`;
+  el.innerHTML = svg;
+  el.setAttribute('aria-label', `${cfg.title}, weekly from ${fmtWeek(pts[0].w)}: now ${last.v.toFixed(1)}%, lowest ${Math.min(...pts.map(p => p.v)).toFixed(1)}%, highest ${Math.max(...pts.map(p => p.v)).toFixed(1)}%`);
+  const tip = $('breadth-tip');
+  const show = e => {
+    const box = el.getBoundingClientRect(), fx = (e.clientX - box.left) / box.width * W;
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round((fx - L) / (W - L - R) * (pts.length - 1))));
+    const p = pts[i], px = x(i) / W * box.width, py = y(p.v) / H * box.height;
+    $('bx').setAttribute('x1', x(i)); $('bx').setAttribute('x2', x(i)); $('bx').setAttribute('visibility', 'visible');
+    $('bd').setAttribute('cx', x(i)); $('bd').setAttribute('cy', y(p.v)); $('bd').setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.textContent = `${p.live ? 'This week so far' : 'Week of ' + fmtWeek(p.w)}: ${p.v.toFixed(1)}%`;
+    const left = el.offsetLeft + Math.max(70, Math.min(box.width - 70, px));
+    tip.style.left = `${left}px`; tip.style.top = `${el.offsetTop + py - 8}px`;
+  };
+  const hide = () => { tip.hidden = true; $('bx').setAttribute('visibility', 'hidden'); $('bd').setAttribute('visibility', 'hidden'); };
+  $('bhit').addEventListener('pointermove', show);
+  $('bhit').addEventListener('pointerdown', show);
+  $('bhit').addEventListener('pointerleave', hide);
+  const vals = pts.map(p => p.v).sort((a, c) => a - c), med = vals[Math.floor(vals.length / 2)];
+  $('breadth-note').textContent = `Median over these ${pts.length} weeks: ${med.toFixed(1)}%. Stocks of $${fmtCap(DATA.meta.weekly.min_market_cap)} or more today.` +
+    (cfg.key === 'sp' ? ' Past weeks use the 10- and 40-week averages in place of the 50- and 200-day ones.' : '');
+}
+function renderTrack(t) {
+  const keys = { vstop: ['vstop'], rs: ['rs_cross'], support: ['support', 'support_sw', 'support_br', 'support_ma', 'support_vs', 'support_rs'] }[PAGE_ID];
+  const hz = t.horizons;
+  $('track-h').textContent = `How this signal did · last ${Math.round(t.weeks / 52)} years`;
+  $('track-head').innerHTML = `<tr><th>Signal</th><th class="n">Cases</th>${hz.map(h => `<th class="n">${h}W median</th><th class="n">${h}W rose</th>`).join('')}</tr>`;
+  $('track-body').innerHTML = keys.map(k => {
+    const st = t.stats[k] || {}, first = st[String(hz[0])];
+    const cells = hz.map(h => {
+      const s = st[String(h)];
+      if (!s) return '<td class="n dim">–</td><td class="n dim">–</td>';
+      return `<td class="n"><b>${fmtPct(s.med, true)}</b> <span class="dim">vs ${fmtPct(s.base_med, true)}</span></td>` +
+        `<td class="n"><b>${s.hit.toFixed(0)}%</b> <span class="dim">vs ${s.base_hit.toFixed(0)}%</span></td>`;
+    }).join('');
+    return `<tr><td>${esc(t.labels[k])}</td><td class="n">${first ? first.n.toLocaleString('en-US') : '–'}</td>${cells}</tr>`;
+  }).join('');
+  $('track-note').textContent = 'Price change 4, 8 and 13 weeks after the signal, in the quote currency, against all stocks in the same weeks (“vs”). ' +
+    `Medians, so a few huge moves don’t swamp them. Only today’s stocks of $${fmtCap(DATA.meta.weekly.min_market_cap)} or more are included, so companies that shrank or disappeared are missing; that flatters every row, the comparison included.` +
+    (PAGE_ID === 'support' ? ' A case is the first week of a stretch at support; past weeks use the 10- and 40-week averages.' : '');
+}
+
 function setClass(ac, updateHash = true) {
   state.ac = ac; state.ex = ''; state.cn = ''; state.page = 1;
   if (!hasCol(COLS.find(c => c.k === state.key))) { state.key = 'pf'; state.dir = -1; }
   document.querySelectorAll('#acseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ac === ac)));
   document.querySelectorAll('#wkseg button, #rsseg button, #spseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wk === state.wk)));
-  $('bar-ctl').hidden = ac !== 'etf';
+  $('bar-ctl').hidden = $('sma-ctl').hidden = ac !== 'etf';
   $('mc-ctl').hidden = $('cn-ctl').hidden = ac === 'crypto';
   $('mc-label').textContent = ac === 'etf' ? 'AUM' : 'Market cap';
   if (ac !== 'crypto') $('mc').value = String(state.cap[ac]);

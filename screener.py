@@ -8,10 +8,11 @@ swaps) as separate asset classes. Each output row carries `asset_class` ("stock"
 or "crypto"); the HTML view opens on stocks and has a switch for the others. Futures and
 indices are in none of them.
 
-ETFs are also compared with the S&P 500. `vs_spx_1m` is the ETF's 1-month performance
-converted to USD, minus SPX's, in percentage points. The conversion matters: an S&P 500
-tracker priced in pounds seems to beat SPX whenever the pound falls. The HTML view can
-swap filter 2 for "beats SPX" on ETFs; the CSV always applies filter 2 as written.
+ETFs are also compared with the S&P 500. `vs_spx_1m` (and 3m, 6m) is the ETF's performance
+over that period converted to USD, minus SPX's, in percentage points. The conversion matters:
+an S&P 500 tracker priced in pounds seems to beat SPX whenever the pound falls. The HTML view
+can swap filter 2 for "beats SPX" over 1, 3 or 6 months on ETFs, and switch filter 4 off for
+them; the CSV always applies the filters as written.
 
 Filters (a row must pass ALL five):
   1. Price within 10% of its 52-week high: (price_52_week_high / close) - 1
@@ -75,6 +76,8 @@ FIELDS = [
     "volume",
     "price_52_week_high",
     "Perf.1M",
+    "Perf.3M",
+    "Perf.6M",
     "SMA20",
     "SMA200",
     "market_cap_basic",
@@ -186,35 +189,43 @@ def fetch_all() -> tuple[int, pd.DataFrame]:
     return total, pd.concat(frames, ignore_index=True)
 
 
-def fetch_perf_1m(tickers: list[str]) -> dict[str, float]:
-    """1-month performance, in percent, for specific tickers."""
+PERIODS = {"1m": "Perf.1M", "3m": "Perf.3M", "6m": "Perf.6M"}  # ETF comparisons with SPX
+
+
+def fetch_perf(tickers: list[str], columns: list[str]) -> dict[str, dict[str, float | None]]:
+    """Performance fields, in percent, for specific tickers."""
     response = requests.post(
         SCAN_URL,
-        json={"markets": [], "symbols": {"tickers": tickers}, "columns": ["Perf.1M"],
-              "range": [0, len(tickers)]},
+        json={"markets": [], "symbols": {"tickers": tickers}, "columns": columns, "range": [0, len(tickers)]},
         headers={"User-Agent": "Mozilla/5.0"},
         timeout=30,
     )
     response.raise_for_status()
     rows = response.json().get("data") or []
-    return {row["s"]: row["d"][0] for row in rows if row["d"][0] is not None}
+    return {row["s"]: dict(zip(columns, row["d"])) for row in rows}
 
 
-def add_vs_spx(df: pd.DataFrame) -> tuple[float | None, pd.DataFrame]:
-    """Add `vs_spx_1m` to ETF rows: 1-month performance in USD minus SPX's, in points."""
+def add_vs_spx(df: pd.DataFrame) -> tuple[dict[str, float | None], pd.DataFrame]:
+    """Add `vs_spx_1m`, `vs_spx_3m` and `vs_spx_6m` to ETF rows: performance over the period in
+    USD minus SPX's, in points. Returns SPX's own performance per period too."""
     etf = df["asset_class"] == "etf"
     currency = df.loc[etf, "currency"].replace(MINOR_UNITS)
     pairs = {c: f"FX_IDC:{c}USD" for c in currency.dropna().unique() if c != "USD"}
-    perf = fetch_perf_1m([BENCHMARK, *pairs.values()])
-    spx = perf.get(BENCHMARK)
-    if spx is None:
-        print("  warning: no SPX data, so ETFs can't be compared with it", file=sys.stderr)
-        return None, df.assign(vs_spx_1m=float("nan"))
-
-    fx = {"USD": 0.0, **{c: perf[pair] for c, pair in pairs.items() if pair in perf}}
-    local = df.loc[etf, "Perf.1M"].astype(float)
-    in_usd = ((1 + local / 100) * (1 + currency.map(fx).astype(float) / 100) - 1) * 100
-    return spx, df.assign(vs_spx_1m=in_usd - spx)  # other rows, and unknown currencies, get NaN
+    perf = fetch_perf([BENCHMARK, *pairs.values()], list(PERIODS.values()))
+    out, spx = df.copy(), {}
+    for key, col in PERIODS.items():
+        bench = perf.get(BENCHMARK, {}).get(col)
+        spx[key] = bench
+        if bench is None:
+            print(f"  warning: no SPX {col}, so ETFs can't be compared with it", file=sys.stderr)
+            out[f"vs_spx_{key}"] = float("nan")
+            continue
+        fx = {"USD": 0.0, **{c: perf[pair][col] for c, pair in pairs.items()
+                             if pair in perf and perf[pair].get(col) is not None}}
+        local = out.loc[etf, col].astype(float)
+        in_usd = ((1 + local / 100) * (1 + currency.map(fx).astype(float) / 100) - 1) * 100
+        out[f"vs_spx_{key}"] = in_usd - bench  # other rows, and unknown currencies, get NaN
+    return spx, out
 
 
 def fetch_class(asset_class: str) -> tuple[int, pd.DataFrame]:
@@ -248,19 +259,22 @@ def fetch_class(asset_class: str) -> tuple[int, pd.DataFrame]:
     return total, pd.DataFrame(columns=["ticker", *FIELDS])
 
 
-def apply_client_side_filters(df: pd.DataFrame, min_market_cap: float | None) -> pd.DataFrame:
+def apply_client_side_filters(df: pd.DataFrame, min_market_cap: float | None,
+                              etf_sma20: bool = True) -> pd.DataFrame:
+    """`etf_sma20=False` keeps ETFs below their SMA20, for the HTML view's switch."""
     df = df.copy()
 
     # Filters 4 & 5: close above the moving averages (SMA values come from TV).
     # Rows with a null SMA cannot satisfy "close > SMA", so they are excluded.
     if REQUIRE_ABOVE_SMA20:
-        df = df[df["close"] > df["SMA20"]]
+        df = df[(df["close"] > df["SMA20"]) | ((df["asset_class"] == "etf") & (not etf_sma20))]
     if REQUIRE_ABOVE_SMA200:
         df = df[df["close"] > df["SMA200"]]
 
-    # Filter 2 for ETFs, which arrive without it. ETFs that beat SPX are kept too, for
-    # the HTML view's "beats SPX" setting; main() leaves them out of the CSV.
-    df = df[(df["Perf.1M"] > MIN_1M_PERF_PCT) | (df["vs_spx_1m"] > 0)]
+    # Filter 2 for ETFs, which arrive without it. ETFs that beat SPX over 1, 3 or 6 months are
+    # kept too, for the HTML view's "beats SPX" settings; main() leaves them out of the CSV.
+    beats = (df["vs_spx_1m"] > 0) | (df["vs_spx_3m"] > 0) | (df["vs_spx_6m"] > 0)
+    df = df[(df["Perf.1M"] > MIN_1M_PERF_PCT) | beats]
 
     # Optional microcap cut, stocks only (ETFs and crypto pairs have no market cap).
     # market_cap_basic is in USD. A stock with no market cap cannot be shown to
@@ -316,142 +330,144 @@ def page_meta(page: str, links: list[dict] | None) -> dict:
 
 
 def fill_template(meta: dict, view: pd.DataFrame) -> str:
-    payload = '{"meta": %s, "rows": %s}' % (json.dumps(meta), view.to_json(orient="records"))
+    payload = '{"meta": %s, "rows": %s}' % (json.dumps(meta, default=float), view.to_json(orient="records"))
     payload = payload.replace("</", "<\\/")  # keep the JSON from closing the <script> tag
     return VIEW_TEMPLATE.read_text().replace("__DATA__", payload)
 
 
-def render_vstop_html(flips: pd.DataFrame, info: dict, links: list[dict] | None) -> str:
+def stock_view(rows: pd.DataFrame, price: str = "close") -> dict:
+    """The columns every stock page has."""
+    return {
+        "t": rows["ticker"],
+        "ex": rows["exchange"],
+        "co": rows["description"].fillna(rows["name"]),
+        "se": rows["sector"],
+        "in": rows["industry"],
+        "ct": rows["country"],
+        "mc": rows["market_cap_basic"],
+        "px": rows[price],
+        "cur": rows["currency"],
+        "pf": rows["Perf.1M"],
+        "vol": rows["volume"],
+        "ac": "stock",
+    }
+
+
+def with_weekly(view: pd.DataFrame, weekly: dict | None) -> pd.DataFrame:
+    """Add the weekly signals every page shares (RS, VStop direction, support) and the mini
+    chart's closes to the rows that have weekly history. A page's own columns are kept."""
+    if not weekly or view.empty:
+        return view
+    sig, sparks = weekly["signals"], weekly["sparks"]
+    view = view.copy()
+    for k in ("rs", "vu", "sk", "cf", "vst", "sl"):
+        own = view[k] if k in view else None
+        shared = pd.Series([sig.get(t, {}).get(k) for t in view["t"]], index=view.index, dtype=object)
+        view[k] = shared if own is None else own.where(own.notna(), shared)
+    view["spk"] = [sparks[t][0] if t in sparks and sparks[t][0] else None for t in view["t"]]
+    view["slo"] = [sparks[t][1] if t in sparks else None for t in view["t"]]
+    view["shi"] = [sparks[t][2] if t in sparks else None for t in view["t"]]
+    return view
+
+
+def weekly_meta(weekly: dict | None, empty_info: dict) -> dict:
+    if not weekly:
+        return {"weekly": empty_info, "breadth": None, "track": None}
+    return {"weekly": weekly["info"], "breadth": weekly["breadth"], "track": weekly["track"]}
+
+
+def render_vstop_html(weekly: dict | None, links: list[dict] | None) -> str:
     """The weekly VStop page: stocks whose weekly Volatility Stop just turned up."""
-    if flips.empty:
-        view = pd.DataFrame()
-    else:
-        view = pd.DataFrame(
-            {
-                "t": flips["ticker"],
-                "ex": flips["exchange"],
-                "co": flips["description"].fillna(flips["name"]),
-                "se": flips["sector"],
-                "in": flips["industry"],
-                "ct": flips["country"],
-                "mc": flips["market_cap_basic"],
-                "px": flips["last_close"],
-                "cur": flips["currency"],
-                "pf": flips["Perf.1M"],
-                "vol": flips["volume"],
-                "ac": "stock",
-                "wk": flips["week"],
-                "vst": flips["vstop"],
-                "vsd": flips["vs_vstop"],
-                "fw": flips["flip_week_pct"],
-                "wb": flips["weeks_below"],
-                "dq": flips["matches_tv"].map({True: "OK", False: "Check"}),
-                "dqg": flips["atr_gap"],
-            }
-        ).sort_values("mc", ascending=False)
+    import vstop
+
+    flips = weekly["flips"] if weekly else pd.DataFrame()
+    view = pd.DataFrame() if flips.empty else pd.DataFrame({
+        **stock_view(flips, "last_close"),
+        "wk": flips["week"],
+        "vst": flips["vstop"],
+        "vsd": flips["vs_vstop"],
+        "fw": flips["flip_week_pct"],
+        "wb": flips["weeks_below"],
+        "dq": flips["matches_tv"].map({True: "OK", False: "Check"}),
+        "dqg": flips["atr_gap"],
+    }).sort_values("mc", ascending=False)
     meta = {
         **page_meta("vstop", links),
         "title": "Weekly VStop Turned Up",
-        "min_market_cap": info["min_market_cap"],
-        "vstop": info,
+        "min_market_cap": signals_floor(),
+        "vstop": {"length": vstop.VSTOP_LENGTH, "multiplier": vstop.VSTOP_MULTIPLIER},
+        **weekly_meta(weekly, empty_weekly_info()),
     }
-    return fill_template(meta, view)
+    return fill_template(meta, with_weekly(view, weekly))
 
 
-def render_rs_html(rows: pd.DataFrame, info: dict, links: list[dict] | None) -> str:
+def render_rs_html(weekly: dict | None, links: list[dict] | None) -> str:
     """The relative strength page: stocks beating the S&P 500 over the last 50 weeks."""
-    if rows.empty:
-        view = pd.DataFrame()
-    else:
-        view = pd.DataFrame(
-            {
-                "t": rows["ticker"],
-                "ex": rows["exchange"],
-                "co": rows["description"].fillna(rows["name"]),
-                "se": rows["sector"],
-                "in": rows["industry"],
-                "ct": rows["country"],
-                "mc": rows["market_cap_basic"],
-                "px": rows["last_close"],
-                "cur": rows["currency"],
-                "pf": rows["Perf.1M"],
-                "vol": rows["volume"],
-                "ac": "stock",
-                "rs": rows["rs"],
-                "rsp": rows["rs_prev"],
-                "wa": rows["weeks_above"],
-                "p50": rows["perf_50w"],
-                "nw": rows["crossed"],
-                "dq": rows["matches_tv"].map({True: "OK", False: "Check"}),
-                "dqg": rows["atr_gap"],
-            }
-        ).sort_values("rs", ascending=False)
+    import rs
+
+    rows = weekly["rs"] if weekly else pd.DataFrame()
+    view = pd.DataFrame() if rows.empty else pd.DataFrame({
+        **stock_view(rows, "last_close"),
+        "rs": rows["rs"],
+        "rsp": rows["rs_prev"],
+        "wa": rows["weeks_above"],
+        "p50": rows["perf_50w"],
+        "nw": rows["crossed"],
+        "dq": rows["matches_tv"].map({True: "OK", False: "Check"}),
+        "dqg": rows["atr_gap"],
+    }).sort_values("rs", ascending=False)
     meta = {
         **page_meta("rs", links),
         "title": "Relative Strength vs SPX",
-        "min_market_cap": info["min_market_cap"],
-        "rs": info,
+        "min_market_cap": signals_floor(),
+        "rs": {"period": rs.RS_PERIOD, "benchmark": rs.RS_BENCHMARK},
+        **weekly_meta(weekly, empty_weekly_info()),
     }
-    return fill_template(meta, view)
+    return fill_template(meta, with_weekly(view, weekly))
 
 
-SUPPORT_NAMES = {"sw": "Swing low", "br": "Breakout retest", "ma": "MA", "vs": "VStop"}
-
-
-def render_support_html(rows: pd.DataFrame, info: dict, links: list[dict] | None) -> str:
+def render_support_html(weekly: dict | None, links: list[dict] | None) -> str:
     """The support page: stocks that have pulled back to a support level."""
-    if rows.empty:
-        view = pd.DataFrame()
-    else:
-        def kinds(r) -> str:
-            names = []
-            for k, label in SUPPORT_NAMES.items():
-                if pd.notna(r[f"lvl_{k}"]):
-                    if k == "sw" and r["touches"]:
-                        label += f" ×{int(r['touches'])}"
-                    if k == "ma" and r["ma_name"]:
-                        label = r["ma_name"]
-                    names.append(label)
-            return " · ".join(names)
+    import support
 
-        view = pd.DataFrame(
-            {
-                "t": rows["ticker"],
-                "ex": rows["exchange"],
-                "co": rows["description"].fillna(rows["name"]),
-                "se": rows["sector"],
-                "in": rows["industry"],
-                "ct": rows["country"],
-                "mc": rows["market_cap_basic"],
-                "px": rows["last_close"],
-                "cur": rows["currency"],
-                "pf": rows["Perf.1M"],
-                "vol": rows["volume"],
-                "ac": "stock",
-                "sk": rows.apply(kinds, axis=1),
-                "sl": rows["level"],
-                "sd": rows["dist_atr"],
-                "cf": rows["confluence"],
-                "tc": rows["touches"],
-                "pb": rows["pullback_pct"],
-                "hd": rows["held"],
-                **{f"l{k}": rows[f"lvl_{k}"] for k in SUPPORT_NAMES},
-                **{f"d{k}": rows[f"dist_{k}"] for k in SUPPORT_NAMES},
-                "dq": rows["matches_tv"].map({True: "OK", False: "Check"}),
-                "dqg": rows["atr_gap"],
-            }
-        ).sort_values(["cf", "mc"], ascending=False)
+    rows = weekly["support"] if weekly else pd.DataFrame()
+    view = pd.DataFrame() if rows.empty else pd.DataFrame({
+        **stock_view(rows, "last_close"),
+        "sk": rows["kinds"],
+        "sl": rows["level"],
+        "sd": rows["dist_atr"],
+        "cf": rows["confluence"],
+        "tc": rows["touches"],
+        "pb": rows["pullback_pct"],
+        "hd": rows["held"],
+        **{f"l{k}": rows[f"lvl_{k}"] for k in support.KINDS},
+        **{f"d{k}": rows[f"dist_{k}"] for k in support.KINDS},
+        "dq": rows["matches_tv"].map({True: "OK", False: "Check"}),
+        "dqg": rows["atr_gap"],
+    }).sort_values(["cf", "mc"], ascending=False)
     meta = {
         **page_meta("support", links),
         "title": "At Support",
-        "min_market_cap": info["min_market_cap"],
-        "support": info,
+        "min_market_cap": signals_floor(),
+        "support": {"near_atr": support.NEAR_ATR, "pullback_atr": support.PULLBACK_ATR,
+                    "pullback_weeks": support.PULLBACK_WEEKS},
+        **weekly_meta(weekly, empty_weekly_info()),
     }
-    return fill_template(meta, view)
+    return fill_template(meta, with_weekly(view, weekly))
 
 
-def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | None,
-                links: list[dict] | None = None) -> str:
+def signals_floor() -> float:
+    import signals
+
+    return signals.WEEKLY_MIN_MARKET_CAP
+
+
+def empty_weekly_info() -> dict:
+    return {"universe": 0, "checked": 0, "min_market_cap": signals_floor(), "spx_50w": None}
+
+
+def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: dict,
+                links: list[dict] | None = None, weekly: dict | None = None) -> str:
     """Self-contained dark/light table view of the screen (50 rows per page, sortable, filterable)."""
     geared = df["leveraged_flag"].isin(["Leveraged", "Inverse"])
     gearing = (df["leveraged_flag"].fillna("") + " " + df["leverage_ratio"].fillna("")).str.strip()
@@ -475,7 +491,9 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | Non
             "fo": df["focus.tr"],
             "lv": gearing.where(geared, None),
             "er": df["expense_ratio"],
-            "vs": df["vs_spx_1m"],
+            **{f"vs{k[:-1]}": df[f"vs_spx_{k}"] for k in PERIODS},
+            "p3": df["Perf.3M"],
+            "p6": df["Perf.6M"],
         }
     ).sort_values("pf", ascending=False)
     meta = {
@@ -483,9 +501,10 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: float | Non
         "max_below_high": MAX_PCT_BELOW_52W_HIGH * 100,
         "min_perf": MIN_1M_PERF_PCT,
         "min_market_cap": min_market_cap if min_market_cap is not None else 1e9,
-        "spx_1m": spx,
+        "spx": spx,
+        "weekly_floor": signals_floor() if weekly else None,
     }
-    return fill_template(meta, view)
+    return fill_template(meta, with_weekly(view, weekly))
 
 
 def icon_links() -> str:
@@ -508,53 +527,16 @@ def wrap_page(fragment: str) -> str:
     )
 
 
-def write_weekly_pages(vstop_path: str, rs_path: str, support_path: str, links: list[dict] | None) -> None:
-    """The VStop, relative strength and support pages, from one download of weekly bars.
+def run_weekly(refresh: bool) -> dict | None:
+    """The weekly signals behind the VStop, RS and support pages and the shared columns.
+    A failure here (Yahoo down or refusing) still leaves pages saying nothing was checked."""
+    import signals
 
-    A failure here (Yahoo down or refusing) still leaves pages saying nothing was checked.
-    """
-    import rs
-    import support
-    import vstop
-
-    empty = {"universe": 0, "checked": 0, "min_market_cap": vstop.VSTOP_MIN_MARKET_CAP}
     try:
-        universe, bars, info = vstop.load(SCAN_URL, STOCK_TYPES, extra=(rs.RS_BENCHMARK_YAHOO,))
+        return signals.run(SCAN_URL, STOCK_TYPES, refresh=refresh)
     except Exception as exc:  # noqa: BLE001 - the momentum page must still be published
-        print(f"warning: no weekly bars: {exc!r}", file=sys.stderr)
-        universe, bars, info = pd.DataFrame(), {}, empty
-
-    if vstop_path:
-        try:
-            flips, vs_info = vstop.flips_with_meta(universe, bars, info) if bars else (pd.DataFrame(), {})
-        except Exception as exc:  # noqa: BLE001
-            print(f"warning: VStop page has no data: {exc!r}", file=sys.stderr)
-            flips, vs_info = pd.DataFrame(), {}
-        vs_info = {**empty, "length": vstop.VSTOP_LENGTH, "multiplier": vstop.VSTOP_MULTIPLIER, **vs_info}
-        Path(vstop_path).write_text(wrap_page(render_vstop_html(flips, vs_info, links)))
-        print(f"wrote {vstop_path}", file=sys.stderr)
-
-    if rs_path:
-        try:
-            rows, rs_info = rs.run(SCAN_URL, universe, bars, info) if bars else (pd.DataFrame(), {})
-        except Exception as exc:  # noqa: BLE001
-            print(f"warning: relative strength page has no data: {exc!r}", file=sys.stderr)
-            rows, rs_info = pd.DataFrame(), {}
-        rs_info = {**empty, "period": rs.RS_PERIOD, "benchmark": rs.RS_BENCHMARK, "spx_50w": None, **rs_info}
-        Path(rs_path).write_text(wrap_page(render_rs_html(rows, rs_info, links)))
-        print(f"wrote {rs_path}", file=sys.stderr)
-
-    if support_path:
-        try:
-            rows, sp_info = support.run(universe, bars, info) if bars else (pd.DataFrame(), {})
-        except Exception as exc:  # noqa: BLE001
-            print(f"warning: support page has no data: {exc!r}", file=sys.stderr)
-            rows, sp_info = pd.DataFrame(), {}
-        sp_info = {**empty, "at_support": 0, "counts": {k: 0 for k in support.KINDS},
-                   "near_atr": support.NEAR_ATR, "pullback_atr": support.PULLBACK_ATR,
-                   "pullback_weeks": support.PULLBACK_WEEKS, **sp_info}
-        Path(support_path).write_text(wrap_page(render_support_html(rows, sp_info, links)))
-        print(f"wrote {support_path}", file=sys.stderr)
+        print(f"warning: no weekly signals: {exc!r}", file=sys.stderr)
+        return None
 
 
 def main() -> int:
@@ -581,14 +563,14 @@ def main() -> int:
         default="vstop.html",
         metavar="PATH",
         help="Also write the weekly VStop page (default: vstop.html; pass an empty string to skip). "
-        "It needs yfinance and takes a few minutes.",
+        "The weekly pages need yfinance; the first run takes several minutes.",
     )
     parser.add_argument(
         "--rs-html",
         default="rs.html",
         metavar="PATH",
         help="Also write the relative strength page: stocks whose weekly RS(50) vs SPX is above zero "
-        "(default: rs.html; pass an empty string to skip). It shares the VStop page's download.",
+        "(default: rs.html; pass an empty string to skip).",
     )
     parser.add_argument(
         "--support-html",
@@ -597,16 +579,22 @@ def main() -> int:
         help="Also write the support page: stocks that have pulled back to a swing low, an old high, "
         "a rising 50/200-day average or the weekly VStop (default: support.html; empty string to skip).",
     )
+    parser.add_argument(
+        "--refresh-history",
+        action="store_true",
+        help="Download every stock's weekly history again instead of using the saved copy.",
+    )
     args = parser.parse_args()
+    weekly_pages = [(p, f) for p, f in (
+        (args.vstop_html, render_vstop_html), (args.rs_html, render_rs_html), (args.support_html, render_support_html),
+    ) if p]
     links = None
-    if args.html and (args.vstop_html or args.rs_html or args.support_html):
+    if args.html and weekly_pages:
         links = [{"id": "momentum", "label": "Momentum", "href": Path(args.html).name}]
-        if args.vstop_html:
-            links.append({"id": "vstop", "label": "Weekly VStop", "href": Path(args.vstop_html).name})
-        if args.rs_html:
-            links.append({"id": "rs", "label": "RS vs SPX", "href": Path(args.rs_html).name})
-        if args.support_html:
-            links.append({"id": "support", "label": "At Support", "href": Path(args.support_html).name})
+        for path, label, page in ((args.vstop_html, "Weekly VStop", "vstop"), (args.rs_html, "RS vs SPX", "rs"),
+                                  (args.support_html, "At Support", "support")):
+            if path:
+                links.append({"id": page, "label": label, "href": Path(path).name})
 
     print("Querying TradingView global scanner (server-side: 52w-high, Perf.1M, volume)...", file=sys.stderr)
     total, raw = fetch_all()
@@ -615,16 +603,18 @@ def main() -> int:
 
     filtered = apply_client_side_filters(raw, args.min_market_cap)
     out = to_output(filtered[filtered["Perf.1M"] > MIN_1M_PERF_PCT])
-
     out.to_csv(args.out, index=False)
-    if args.html:
-        # the HTML view always gets the full screen result so its market-cap filter can widen again
-        full = apply_client_side_filters(raw, None)
-        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx, links)))
-        print(f"wrote {args.html}", file=sys.stderr)
 
-    if args.vstop_html or args.rs_html or args.support_html:
-        write_weekly_pages(args.vstop_html, args.rs_html, args.support_html, links)
+    weekly = run_weekly(args.refresh_history) if weekly_pages else None
+
+    if args.html:
+        # the HTML view always gets the full screen result so its filters can widen again
+        full = apply_client_side_filters(raw, None, etf_sma20=False)
+        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx, links, weekly)))
+        print(f"wrote {args.html}", file=sys.stderr)
+    for path, render in weekly_pages:
+        Path(path).write_text(wrap_page(render(weekly, links)))
+        print(f"wrote {path}", file=sys.stderr)
 
     stocks = out[out["asset_class"] == "stock"]
     counts = out["asset_class"].value_counts()

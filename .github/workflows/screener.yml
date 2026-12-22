@@ -30,6 +30,15 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      # Weekly price history saved by earlier runs, so most stocks need no Yahoo download.
+      # GitHub drops a cache that goes unused for 7 days; the next run then rebuilds it.
+      - name: Restore saved weekly history
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache
+          key: weekly-${{ github.run_id }}
+          restore-keys: weekly-
+
       - name: Run screener
         env:
           MIN_CAP: ${{ inputs.min_market_cap }}
@@ -39,6 +48,13 @@ jobs:
           else
             python screener.py --html index.html
           fi
+
+      - name: Save weekly history
+        if: always() && hashFiles('.cache/weekly.pkl.gz') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .cache
+          key: weekly-${{ github.run_id }}
 
       - name: Assemble site
         run: |
