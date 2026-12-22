@@ -39,6 +39,7 @@ BATCH = 200                 # tickers per Yahoo request batch
 TIME_BUDGET_S = 900         # stop asking Yahoo after this long, and report what is missing
 THROTTLED = 0.5             # a batch with more than this share missing means Yahoo is refusing
 BACKOFF_S = (30, 60, 120)   # pauses before retrying a refused batch
+MIN_REFUSED = 20            # fewer missing than this is never treated as refusal
 MIN_VOLUME = 200_000        # same liquidity floor as the momentum screen
 
 # Yahoo symbol suffixes per TradingView exchange, tried in order. Exchanges left out are not on
@@ -204,8 +205,8 @@ class Yahoo:
                 self.requested += len(chunk)
                 got, chunk = self._fetch(chunk, period)
                 bars.update(got)
-                if len(chunk) <= THROTTLED * size:
-                    break  # mostly filled: what is left is unknown to Yahoo, not refused
+                if len(chunk) <= THROTTLED * size or len(chunk) < MIN_REFUSED:
+                    break  # mostly filled, or a handful: what is left is unknown to Yahoo, not refused
             if self.left() <= 0:
                 print(f"  time budget used up; {max(len(todo) - i - BATCH, 0)} symbols not requested",
                       file=sys.stderr)
