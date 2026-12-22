@@ -370,13 +370,29 @@ def with_weekly(view: pd.DataFrame, weekly: dict | None) -> pd.DataFrame:
     return view
 
 
+def write_charts(html_path: str, view: pd.DataFrame, weekly: dict | None) -> str | None:
+    """Weekly bars for the page's stocks, in a file beside the page that it loads only when the
+    Charts view is opened. Returns the file name for the page to fetch."""
+    if not weekly or view.empty:
+        return None
+    charts = weekly["charts"]
+    rows = {t: charts[t] for t in view["t"] if t in charts}
+    if not rows:
+        return None
+    path = Path(html_path).with_suffix(".charts.json")
+    path.write_text(json.dumps({"weeks": max(len(v[2]) // 11 for v in rows.values()), "rows": rows},
+                               separators=(",", ":")))
+    print(f"wrote {path} ({len(rows)} charts)", file=sys.stderr)
+    return path.name
+
+
 def weekly_meta(weekly: dict | None, empty_info: dict) -> dict:
     if not weekly:
         return {"weekly": empty_info, "breadth": None, "track": None}
     return {"weekly": weekly["info"], "breadth": weekly["breadth"], "track": weekly["track"]}
 
 
-def render_vstop_html(weekly: dict | None, links: list[dict] | None) -> str:
+def render_vstop_html(weekly: dict | None, links: list[dict] | None, path: str) -> str:
     """The weekly VStop page: stocks whose weekly Volatility Stop just turned up."""
     import vstop
 
@@ -398,10 +414,12 @@ def render_vstop_html(weekly: dict | None, links: list[dict] | None) -> str:
         "vstop": {"length": vstop.VSTOP_LENGTH, "multiplier": vstop.VSTOP_MULTIPLIER},
         **weekly_meta(weekly, empty_weekly_info()),
     }
-    return fill_template(meta, with_weekly(view, weekly))
+    view = with_weekly(view, weekly)
+    meta["charts"] = write_charts(path, view, weekly)
+    return fill_template(meta, view)
 
 
-def render_rs_html(weekly: dict | None, links: list[dict] | None) -> str:
+def render_rs_html(weekly: dict | None, links: list[dict] | None, path: str) -> str:
     """The relative strength page: stocks beating the S&P 500 over the last 50 weeks."""
     import rs
 
@@ -423,10 +441,12 @@ def render_rs_html(weekly: dict | None, links: list[dict] | None) -> str:
         "rs": {"period": rs.RS_PERIOD, "benchmark": rs.RS_BENCHMARK},
         **weekly_meta(weekly, empty_weekly_info()),
     }
-    return fill_template(meta, with_weekly(view, weekly))
+    view = with_weekly(view, weekly)
+    meta["charts"] = write_charts(path, view, weekly)
+    return fill_template(meta, view)
 
 
-def render_support_html(weekly: dict | None, links: list[dict] | None) -> str:
+def render_support_html(weekly: dict | None, links: list[dict] | None, path: str) -> str:
     """The support page: stocks that have pulled back to a support level."""
     import support
 
@@ -453,7 +473,9 @@ def render_support_html(weekly: dict | None, links: list[dict] | None) -> str:
                     "pullback_weeks": support.PULLBACK_WEEKS},
         **weekly_meta(weekly, empty_weekly_info()),
     }
-    return fill_template(meta, with_weekly(view, weekly))
+    view = with_weekly(view, weekly)
+    meta["charts"] = write_charts(path, view, weekly)
+    return fill_template(meta, view)
 
 
 def signals_floor() -> float:
@@ -467,7 +489,7 @@ def empty_weekly_info() -> dict:
 
 
 def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: dict,
-                links: list[dict] | None = None, weekly: dict | None = None) -> str:
+                links: list[dict] | None = None, weekly: dict | None = None, path: str = "results.html") -> str:
     """Self-contained dark/light table view of the screen (50 rows per page, sortable, filterable)."""
     geared = df["leveraged_flag"].isin(["Leveraged", "Inverse"])
     gearing = (df["leveraged_flag"].fillna("") + " " + df["leverage_ratio"].fillna("")).str.strip()
@@ -504,7 +526,9 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: dict,
         "spx": spx,
         "weekly_floor": signals_floor() if weekly else None,
     }
-    return fill_template(meta, with_weekly(view, weekly))
+    view = with_weekly(view, weekly)
+    meta["charts"] = write_charts(path, view, weekly)
+    return fill_template(meta, view)
 
 
 def icon_links() -> str:
@@ -610,10 +634,10 @@ def main() -> int:
     if args.html:
         # the HTML view always gets the full screen result so its filters can widen again
         full = apply_client_side_filters(raw, None, etf_sma20=False)
-        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx, links, weekly)))
+        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx, links, weekly, args.html)))
         print(f"wrote {args.html}", file=sys.stderr)
     for path, render in weekly_pages:
-        Path(path).write_text(wrap_page(render(weekly, links)))
+        Path(path).write_text(wrap_page(render(weekly, links, path)))
         print(f"wrote {path}", file=sys.stderr)
 
     stocks = out[out["asset_class"] == "stock"]

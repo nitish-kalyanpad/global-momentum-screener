@@ -60,6 +60,7 @@ jobs:
         run: |
           mkdir _site
           cp index.html vstop.html rs.html support.html _site/
+          cp *.charts.json _site/ 2>/dev/null || true
           cp results.csv _site/results.csv
           touch _site/.nojekyll
 

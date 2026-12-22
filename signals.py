@@ -35,6 +35,7 @@ WEEKLY_MIN_MARKET_CAP = 1e9   # USD; about 7,000 stocks worldwide
 HISTORY_WEEKS = 156           # weeks of market-wide history and track record (3 years)
 HORIZONS = (4, 8, 13)         # weeks after a signal
 SPARK_WEEKS = 52              # weekly closes in each mini chart
+CHART_WEEKS = 52              # weekly bars in each chart of the Charts view
 SPARK_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"  # 64 levels
 MIN_BARS = vstop.VSTOP_LENGTH + 10
 SIGNALS = {  # track record rows, in page order
@@ -58,6 +59,25 @@ def spark(close: np.ndarray) -> tuple[str, float, float]:
     lo, hi = float(w.min()), float(w.max())
     span = hi - lo or 1.0
     return "".join(SPARK_CHARS[int(round((v - lo) / span * 63))] for v in w), lo, hi
+
+
+def chart(h: np.ndarray, l: np.ndarray, c: np.ndarray, stop: np.ndarray) -> list:
+    """The last CHART_WEEKS weekly bars for the Charts view: [low, span, bars]. Each week in `bars`
+    is high, low and close as three characters each (0 is the window's low, 262143 its high), then
+    the VStop as two characters (1365 is the low and 2730 the high, so a stop up to a whole range
+    outside the prices still fits)."""
+    h, l, c, stop = (a[-CHART_WEEKS:] for a in (h, l, c, stop))
+    lo, hi = float(np.nanmin(l)), float(np.nanmax(h))
+    span = hi - lo or abs(hi) or 1.0
+    hlc = np.stack([h, l, c], axis=1)
+    q3 = np.clip(np.round((np.nan_to_num(hlc, nan=c[-1]) - lo) / span * 262143), 0, 262143).astype(int)
+    q2 = np.clip(np.round((np.nan_to_num(stop, nan=c[-1]) - lo) / span * 1365) + 1365, 0, 4095).astype(int)
+    ch = SPARK_CHARS
+    bars = "".join(
+        "".join(ch[v >> 12] + ch[(v >> 6) & 63] + ch[v & 63] for v in row) + ch[s >> 6] + ch[s & 63]
+        for row, s in zip(q3, q2)
+    )
+    return [lo, span, bars]
 
 
 def history_weeks(now: datetime) -> list[pd.Timestamp]:
@@ -93,6 +113,7 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
     flips, rs_rows, sup_rows = [], [], []
     signals: dict[str, dict] = {}
     sparks: dict[str, tuple] = {}
+    charts: dict[str, list] = {}
     breadth = defaultdict(lambda: [0, 0, 0])      # week -> [stocks, RS > 0, VStop up]
     base = defaultdict(list)                      # (week, h) -> every stock's return
     events: list[tuple[str, pd.Timestamp, int, float]] = []
@@ -145,6 +166,7 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
             "sl": now_sup["level"] if now_sup else None,
         }
         sparks[t] = spark(c)
+        charts[t] = chart(h, l, c, stop) + [idx[-1].strftime("%Y-%m-%d")]
 
         # past weeks: breadth, the track record, and support where not saved yet
         pos = {w: i for i, w in enumerate(idx[:complete]) if w in week_set}
@@ -247,7 +269,7 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
           f"{int((flips_df.get('week') == 'live').sum()) if len(flips_df) else 0} this week so far · "
           f"RS: {len(rs_df)} above 0 · Support: {len(sup_df)} of {checked}", file=sys.stderr)
     return {
-        "flips": flips_df, "rs": rs_df, "support": sup_df, "signals": signals, "sparks": sparks,
+        "flips": flips_df, "rs": rs_df, "support": sup_df, "signals": signals, "sparks": sparks, "charts": charts,
         "breadth": {"weeks": series, "now": now_point}, "track": track, "info": info,
     }
 

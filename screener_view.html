@@ -164,6 +164,36 @@ td.spk { padding-block: 0; }
 td.spk svg { display: block; overflow: visible; }
 .spk .lvl { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
 
+/* Charts view: a grid of cards, each a weekly high-low-close chart of the last year */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
+.card { position: relative; border: 1px solid var(--line); background: var(--panel); border-radius: 4px;
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.card .hd { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.card .id { flex: 1; min-width: 0; }
+.card .tk { font-size: 15px; font-weight: 600; }
+.card .no { color: var(--muted); font: 11px var(--font-num); margin-right: 6px; }
+.card .co { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .q { text-align: right; font: 12px var(--font-num); white-space: nowrap; }
+.card .q .pf, .card .q .neg { display: block; }
+.card .star { margin: -2px -4px 0 0; }
+.card svg.ch { display: block; width: 100%; height: auto; touch-action: pan-y; }
+.ch .hl { stroke-width: 1.2; }
+.ch .up { stroke: var(--up); } .ch .dn { stroke: var(--down); }
+.ch .vsu { fill: var(--up); } .ch .vsd { fill: var(--down); }
+.ch .gl { stroke: var(--line); stroke-width: 1; }
+.ch .lvl { stroke: var(--link); stroke-width: 1; stroke-dasharray: 4 3; }
+.ch .ax { fill: var(--muted); font: 9px var(--font-num); }
+.ch .last { fill: var(--fg); font: 500 9px var(--font-num); }
+.ch .xh { stroke: var(--muted); stroke-width: 1; }
+.card .ft { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11px; color: var(--muted); min-height: 16px; }
+.card .ft b { color: var(--fg); font-weight: 500; font-family: var(--font-num); }
+.card .ft .pf, .card .ft .neg { font-family: var(--font-num); }
+.card .ctip { position: absolute; left: 10px; right: 10px; top: 36px; pointer-events: none; text-align: center;
+  font: 11px var(--font-num); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
+.ch-empty { aspect-ratio: 300 / 150; display: flex; align-items: center; justify-content: center; text-align: center;
+  color: var(--muted); font-size: 12px; border: 1px dashed var(--line); border-radius: 4px; padding: 8px; }
+.grid .empty { grid-column: 1 / -1; }
+
 /* market-wide chart and track record, on the weekly pages */
 .insights { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
 .panel { border: 1px solid var(--line); background: var(--panel); border-radius: 4px; padding: 10px 12px; min-width: 0; }
@@ -271,7 +301,15 @@ td.spk svg { display: block; overflow: visible; }
       <button type="button" data-wk="ma" aria-pressed="false">Moving avg<span class="n" id="n-sp-ma"></span></button>
       <button type="button" data-wk="vs" aria-pressed="false">VStop<span class="n" id="n-sp-vs"></span></button>
     </div>
+    <div class="seg" id="viewseg" role="group" aria-label="View">
+      <button type="button" data-view="table" aria-pressed="true">Table</button>
+      <button type="button" data-view="charts" aria-pressed="false">Charts</button>
+    </div>
     <div class="count" id="count" aria-live="polite"></div>
+    <label class="ctl" for="sort" id="sort-ctl" hidden>Sort
+      <select id="sort"></select>
+      <button type="button" id="sortdir" aria-label="Reverse the order">▼</button>
+    </label>
     <label class="ctl" for="bar" id="bar-ctl">Performance
       <select id="bar">
         <option value="perf"></option>
@@ -314,6 +352,8 @@ td.spk svg { display: block; overflow: visible; }
       <tbody id="body"></tbody>
     </table>
   </div>
+
+  <div class="grid" id="grid" hidden></div>
 
   <div class="pager" id="pager"></div>
 </div>
@@ -372,7 +412,7 @@ const CLASSES = {
 };
 const classFromHash = () => CLASSES[location.hash.slice(1)] ? location.hash.slice(1) : 'stock';
 const HAS_WEEKLY = ALL_ROWS.some(r => r.vu != null);
-const state = { chips: new Set(), etfSma: true, ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : 'done', key: { vstop: 'mc', rs: 'rs', support: 'cf' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
+const state = { view: (() => { try { return localStorage.getItem('view') === 'charts' ? 'charts' : 'table'; } catch { return 'table'; } })(), chips: new Set(), etfSma: true, ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : 'done', key: { vstop: 'mc', rs: 'rs', support: 'cf' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
 // ETF rows include funds that only beat SPX, so they need the chosen 1M rule applied here
 const passesBar = (r, bar) => r.ac !== 'etf' || ((!state.etfSma || r.s20 > 0) &&
   (bar === 'perf' ? r.pf > DATA.meta.min_perf : r['vs' + bar[0]] > 0));
@@ -628,23 +668,188 @@ const CELLS = {
   vol: r => `<td class="n">${fmtInt(r.vol)}</td>`,
 };
 
-function render() {
-  const list = sorted(filtered());
-  const pages = Math.max(1, Math.ceil(list.length / PAGE));
-  state.page = Math.min(Math.max(1, state.page), pages);
-  const start = (state.page - 1) * PAGE;
-  const slice = list.slice(start, start + PAGE);
+// ---- Charts view ----
+const CHART_PAGE = 24;  // divides into 2, 3, 4 or 6 columns
+const VIEW_KEY = 'view';
+const SPK_INDEX = Object.fromEntries([...SPK].map((ch, i) => [ch, i]));
+let CHARTS = null, chartsState = DATA.meta.charts ? 'idle' : 'none';
+const decoded = new Map();
 
-  renderHead();
+// The page's weekly bars live in a separate file, fetched the first time the Charts view opens
+function loadCharts() {
+  if (chartsState !== 'idle') return;
+  chartsState = 'loading';
+  fetch(`${DATA.meta.charts}?v=${encodeURIComponent(DATA.meta.generated)}`)
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(j => { CHARTS = j.rows; chartsState = 'ready'; if (state.view === 'charts') render(); })
+    .catch(() => { chartsState = 'failed'; if (state.view === 'charts') render(); });
+}
+// [low, span, bars, last week]: each week in `bars` is high, low and close as three characters
+// (0 = the year's low, 262143 = its high), then the VStop as two (1365 = low, 2730 = high)
+function decodeChart(t) {
+  if (decoded.has(t)) return decoded.get(t);
+  const c = CHARTS && CHARTS[t];
+  let d = null;
+  if (c) {
+    const [lo, span, s, last] = c, n = s.length / 11, v = k => SPK_INDEX[s[k]];
+    d = { H: [], L: [], C: [], S: [], n, last };
+    for (let i = 0; i < n; i++) {
+      const k = i * 11;
+      ['H', 'L', 'C'].forEach((key, j) => {
+        const o = k + j * 3;
+        d[key].push(lo + (v(o) * 4096 + v(o + 1) * 64 + v(o + 2)) / 262143 * span);
+      });
+      d.S.push(lo + (v(k + 9) * 64 + v(k + 10) - 1365) / 1365 * span);
+    }
+  }
+  decoded.set(t, d);
+  return d;
+}
+const CH = { W: 300, H: 150, L: 4, R: 46, T: 6, B: 14 };
+const AXF = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 4 });
+const fmtAx = v => Math.abs(v) >= 10000 ? AXF.format(v) : fmtPx(v);
+function chartGeom(d, level) {
+  let lo = Math.min(...d.L), hi = Math.max(...d.H);
+  if (isNum(level) && level > lo - (hi - lo) * 0.3 && level < hi + (hi - lo) * 0.3) { lo = Math.min(lo, level); hi = Math.max(hi, level); }
+  const pad = (hi - lo) * 0.04 || Math.abs(hi) * 0.01 || 1;
+  lo -= pad; hi += pad;
+  const bw = (CH.W - CH.L - CH.R) / d.n;
+  return { lo, hi, bw, x: i => CH.L + (i + 0.5) * bw, y: v => CH.T + (1 - (v - lo) / (hi - lo)) * (CH.H - CH.T - CH.B) };
+}
+const weekOf = (d, i) => new Date(Date.parse(d.last + 'T00:00:00Z') - (d.n - 1 - i) * 7 * 864e5);
+const fmtMonth = dt => dt.toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' });
+function chartSvg(r, d, uid) {
+  const level = PAGE_ID === 'support' ? r.sl : null;
+  const g = chartGeom(d, level), { W, H, L, R, T, B } = CH;
+  const right = W - R, tick = Math.max(1, g.bw * 0.4);
+  let svg = `<defs><clipPath id="c${uid}"><rect x="${L}" y="${T}" width="${right - L}" height="${H - T - B}"/></clipPath></defs>`;
+  [0.25, 0.5, 0.75].forEach(f => { const yy = (T + f * (H - T - B)).toFixed(1); svg += `<line class="gl" x1="${L}" x2="${right}" y1="${yy}" y2="${yy}"/>`; });
+  let bars = '';
+  for (let i = 0; i < d.n; i++) {
+    const x = g.x(i).toFixed(1), cls = i === 0 || d.C[i] >= d.C[i - 1] ? 'up' : 'dn';
+    bars += `<path class="hl ${cls}" d="M${x} ${g.y(d.H[i]).toFixed(1)}V${g.y(d.L[i]).toFixed(1)}M${x} ${g.y(d.C[i]).toFixed(1)}h${tick.toFixed(1)}"/>`;
+  }
+  // the VStop as dots, as TradingView draws it: green below the price while up, red above it while down
+  let dots = '';
+  for (let i = 0; i < d.n; i++) {
+    if (!isNum(d.S[i])) continue;
+    dots += `<circle class="${d.C[i] >= d.S[i] ? 'vsu' : 'vsd'}" cx="${g.x(i).toFixed(1)}" cy="${g.y(d.S[i]).toFixed(1)}" r="1.4"/>`;
+  }
+  svg += `<g clip-path="url(#c${uid})">${dots}${isNum(level) ? `<line class="lvl" x1="${L}" x2="${right}" y1="${g.y(level).toFixed(1)}" y2="${g.y(level).toFixed(1)}"/>` : ''}</g>${bars}`;
+  const last = isNum(r.px) ? r.px : d.C[d.n - 1];
+  svg += `<text class="ax" x="${W - 2}" y="${T + 8}" text-anchor="end">${fmtAx(Math.max(...d.H))}</text>`;
+  svg += `<text class="ax" x="${W - 2}" y="${H - B}" text-anchor="end">${fmtAx(Math.min(...d.L))}</text>`;
+  svg += `<text class="last" x="${W - 2}" y="${Math.min(H - B - 12, Math.max(T + 20, g.y(last) + 3)).toFixed(1)}" text-anchor="end">${fmtAx(last)}</text>`;
+  svg += `<text class="ax" x="${L}" y="${H - 3}">${fmtMonth(weekOf(d, 0))}</text><text class="ax" x="${right}" y="${H - 3}" text-anchor="end">${fmtMonth(weekOf(d, d.n - 1))}</text>`;
+  svg += `<line class="xh" y1="${T}" y2="${H - B}" visibility="hidden"/>`;
+  const chg = (last / d.C[0] - 1) * 100;
+  const label = `${r.t} weekly chart, last ${d.n} weeks: ${fmtPct(chg, true)}, now ${fmtPx(last)}${isNum(level) ? `, support ${fmtPx(level)}` : ''}`;
+  return `<svg class="ch" data-t="${esc(r.t)}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${svg}</svg>`;
+}
+function chartBox(r, uid) {
+  if (r.ac !== 'stock') return '<div class="ch-empty">Weekly charts are for stocks only</div>';
+  if (chartsState === 'none' || chartsState === 'failed') return '<div class="ch-empty">Chart data isn\'t available here</div>';
+  if (chartsState !== 'ready') return '<div class="ch-empty">Loading chart…</div>';
+  const d = decodeChart(r.t);
+  return d ? chartSvg(r, d, uid) : `<div class="ch-empty">No weekly history for this stock${DATA.meta.weekly_floor ? ` (only stocks of $${fmtCap(DATA.meta.weekly_floor)}+)` : ''}</div>`;
+}
+const pctSpan = (v, digits) => isNum(v) ? `<span class="${v < 0 ? 'neg' : 'pf'}">${digits === 'rs' ? fmtRs(v) : fmtPct(v, true)}</span>` : '–';
+function cardFacts(r) {
+  const f = [];
+  if (PAGE_ID === 'vstop') {
+    f.push(`Turned up <b>${r.wk === 'live' ? 'this week' : 'last week'}</b>`, `<b>${fmtInt(r.wb)}</b> weeks down`, `vs VStop ${pctSpan(r.vsd)}`);
+  } else if (PAGE_ID === 'support') {
+    f.push(`<b>${esc(r.sk)}</b>`, `<b>${isNum(r.sd) ? r.sd.toFixed(2) : '–'}</b> ATR above`);
+    if (r.hd) f.push('<span class="pf">Held</span>');
+  } else if (PAGE_ID === 'rs') {
+    f.push(`<b>${fmtInt(r.wa)}</b> weeks &gt; 0`, `50W ${pctSpan(r.p50)}`);
+  } else if (r.ac === 'etf') {
+    f.push(`3M ${pctSpan(r.p3)}`, `${COLS.find(c => c.k === 'vs').label} ${pctSpan(r.vs)}`);
+  } else {
+    f.push(`<b>${fmtPct(r.hi, false)}</b> below 52W high`);
+  }
+  if (r.ac === 'stock' && HAS_WEEKLY) {
+    f.push(`RS ${pctSpan(r.rs, 'rs')}`);
+    if (PAGE_ID !== 'vstop' && r.vu != null) f.push(`VStop <span class="${r.vu ? 'pf' : 'neg'}">${r.vu ? 'Up' : 'Down'}</span>`);
+    if (PAGE_ID !== 'support' && r.sk) f.push(`At <b>${esc(r.sk)}</b>`);
+  }
+  return f.map(x => `<span>${x}</span>`).join('');
+}
+function cardHtml(r, n) {
+  const [exch, sym] = r.t.split(':');
+  const link = `https://www.tradingview.com/symbols/${encodeURIComponent(exch)}-${encodeURIComponent(sym)}/`;
+  const on = WL.has(r.t);
+  const nw = NEW.has(r.t) ? '<span class="newdot" title="New since your last visit"></span>' : '';
+  return `<article class="card">
+    <div class="hd">
+      <div class="id"><span class="no">${n}</span><span class="exch">${esc(exch)}</span><a class="tk" href="${link}" target="_blank" rel="noopener noreferrer">${esc(sym)}</a>${nw}
+        <div class="co" title="${esc(r.co)}">${esc(r.co)}${r.ct ? ` · ${esc(r.ct)}` : ''}</div></div>
+      <div class="q">${fmtPx(r.px)}<span class="cur">${esc(r.cur)}</span>${pctSpan(r.pf)}</div>
+      <button type="button" class="star" data-star="${esc(r.t)}" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(r.t)} ${on ? 'from' : 'to'} watchlist">${on ? '★' : '☆'}</button>
+    </div>
+    ${chartBox(r, n)}
+    <div class="ft">${cardFacts(r)}</div>
+  </article>`;
+}
+// sorting without a table header: the sortable columns of the table, in a menu
+function fillSort() {
+  const opts = visibleCols().filter(c => c.sort);
+  const sel = $('sort');
+  sel.innerHTML = opts.map(c => `<option value="${c.k}">${esc((c.names?.[state.ac] ?? c.label).replace(/<[^>]*>/g, ''))}</option>`).join('');
+  sel.value = state.key;
+  $('sortdir').textContent = state.dir < 0 ? '▼' : '▲';
+}
+// hover or touch a chart: a crosshair and that week's high, low and close
+function chartHover(e) {
+  const svg = e.target && e.target.closest ? e.target.closest('svg.ch') : null;
+  const card = svg && svg.closest('.card');
+  document.querySelectorAll('.card .ctip').forEach(t => { if (!card || t.parentElement !== card) t.remove(); });
+  document.querySelectorAll('svg.ch .xh').forEach(x => { if (x.ownerSVGElement !== svg) x.setAttribute('visibility', 'hidden'); });
+  if (!svg) return;
+  const d = decodeChart(svg.dataset.t);
+  if (!d) return;
+  const box = svg.getBoundingClientRect(), fx = (e.clientX - box.left) / box.width * CH.W;
+  const g = chartGeom(d, null), i = Math.max(0, Math.min(d.n - 1, Math.floor((fx - CH.L) / g.bw)));
+  const xh = svg.querySelector('.xh');
+  xh.setAttribute('x1', g.x(i)); xh.setAttribute('x2', g.x(i)); xh.setAttribute('visibility', 'visible');
+  let tip = card.querySelector('.ctip');
+  if (!tip) { tip = document.createElement('div'); tip.className = 'ctip'; card.appendChild(tip); }
+  tip.style.top = `${svg.offsetTop - 2}px`;
+  tip.textContent = `Wk of ${weekOf(d, i).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })} · H ${fmtPx(d.H[i])} · L ${fmtPx(d.L[i])} · C ${fmtPx(d.C[i])}`;
+}
+function setView(v) {
+  state.view = v;
+  try { localStorage.setItem(VIEW_KEY, v); } catch {}
+  render();
+}
+
+function render() {
+  const charts = state.view === 'charts', size = charts ? CHART_PAGE : PAGE;
+  const list = sorted(filtered());
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  state.page = Math.min(Math.max(1, state.page), pages);
+  const start = (state.page - 1) * size;
+  const slice = list.slice(start, start + size);
+
   const cols = visibleCols();
   const { many, loosen } = CLASSES[state.ac];
   const empty = classRows().length === 0
     ? `No ${many} pass the screen in this run.` : `No ${many} match these filters. ${loosen}`;
   renderRules();
   renderChips();
-  $('body').innerHTML = slice.length
-    ? slice.map((r, i) => `<tr>${cols.map(c => CELLS[c.k](r, start + i + 1)).join('')}</tr>`).join('')
-    : `<tr><td class="empty" colspan="${cols.length}">${empty}</td></tr>`;
+  document.querySelectorAll('#viewseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
+  $('table').parentElement.hidden = charts;
+  $('grid').hidden = $('sort-ctl').hidden = !charts;
+  if (charts) {
+    fillSort();
+    loadCharts();
+    $('grid').innerHTML = slice.length ? slice.map((r, i) => cardHtml(r, start + i + 1)).join('') : `<div class="empty">${empty}</div>`;
+  } else {
+    renderHead();
+    $('body').innerHTML = slice.length
+      ? slice.map((r, i) => `<tr>${cols.map(c => CELLS[c.k](r, start + i + 1)).join('')}</tr>`).join('')
+      : `<tr><td class="empty" colspan="${cols.length}">${empty}</td></tr>`;
+  }
 
   const pf = list.map(r => r.pf).filter(isNum).sort((a, b) => a - b);
   const med = pf.length ? pf[Math.floor(pf.length / 2)] : null;
@@ -735,13 +940,24 @@ function init() {
     if (b) { const k = b.dataset.chip; state.chips.has(k) ? state.chips.delete(k) : state.chips.add(k); state.page = 1; render(); return; }
     if (e.target.closest('#csv')) downloadCsv();
   });
-  $('body').addEventListener('click', e => {
+  const toggleStar = e => {
     const b = e.target.closest('button[data-star]');
     if (!b) return;
     const t = b.dataset.star;
     WL.has(t) ? WL.delete(t) : WL.add(t);
     saveWl(); render();
+  };
+  $('body').addEventListener('click', toggleStar);
+  $('grid').addEventListener('click', toggleStar);
+  $('grid').addEventListener('pointermove', chartHover);
+  $('grid').addEventListener('pointerdown', chartHover);
+  $('grid').addEventListener('pointerleave', () => chartHover({ target: null }));
+  document.querySelectorAll('#viewseg button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+  $('sort').addEventListener('change', e => {
+    const c = COLS.find(x => x.k === e.target.value);
+    state.key = c.k; state.dir = c.sort === 'num' ? -1 : 1; state.page = 1; render();
   });
+  $('sortdir').addEventListener('click', () => { state.dir *= -1; state.page = 1; render(); });
   renderInsights();
   Object.keys(CLASSES).forEach(ac => {
     $(`n-${ac}`).textContent = ALL_ROWS.filter(r => r.ac === ac && passesBar(r, 'perf')).length.toLocaleString('en-US');
