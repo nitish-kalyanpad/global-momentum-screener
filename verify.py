@@ -43,7 +43,7 @@ def yf_metrics(symbol: str) -> dict:
     volume = df["Volume"].squeeze()
 
     last_close = float(close.iloc[-1])
-    last_vol = float(volume.iloc[-1])
+    last_vol = float(volume.iloc[-10:].mean())    # 10-day average, as in the screen
     high_52w = float(close.iloc[-252:].max())     # ~52 weeks of sessions
     sma20 = float(close.iloc[-20:].mean())
     sma200 = float(close.iloc[-200:].mean())
@@ -70,7 +70,7 @@ def check(m: dict) -> dict:
     return {
         "1_near_high": 0.0 <= pct <= MAX_PCT_BELOW_52W_HIGH,
         "2_perf_1m>10": m["perf_1m"] > MIN_1M_PERF_PCT,
-        "3_vol>200k": m["volume"] > MIN_VOLUME,
+        "3_avg_vol_10d>200k": m["volume"] > MIN_VOLUME,
         "4_close>sma20": m["close"] > m["sma20"],
         "5_close>sma200": m["close"] > m["sma200"],
     }
@@ -92,7 +92,7 @@ def main() -> int:
             {
                 "TradingView": {
                     "close": row["close"],
-                    "volume": row["volume"],
+                    "avg volume 10d": row["avg_volume_10d"],
                     "Perf.1M %": row["Perf.1M"],
                     "% high above close": row["pct_below_52w_high"],
                     "SMA20": row["SMA20"],
@@ -100,7 +100,7 @@ def main() -> int:
                 },
                 "yfinance": {
                     "close": m["close"],
-                    "volume": m["volume"],
+                    "avg volume 10d": m["volume"],
                     "Perf.1M %": m["perf_1m"],
                     "% high above close": m["pct_below_52w_high"],
                     "SMA20": m["sma20"],

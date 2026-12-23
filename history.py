@@ -40,8 +40,8 @@ TIME_BUDGET_S = 900         # stop asking Yahoo after this long, and report what
 THROTTLED = 0.5             # a batch with more than this share missing means Yahoo is refusing
 BACKOFF_S = (30, 60, 120)   # pauses before retrying a refused batch
 MIN_REFUSED = 20            # fewer missing than this is never treated as refusal
-# Liquidity floor for the weekly screens. The 10-day average, unlike the day's volume the momentum
-# screen uses, doesn't drop stocks on a quiet day or before their market has traded.
+# Liquidity floor for the weekly screens, on the 10-day average as in screener.py: the day's volume
+# is partial while a market is open, and would make the stock list change from run to run.
 MIN_VOLUME = 200_000
 VOLUME_FIELD = "average_volume_10d_calc"
 

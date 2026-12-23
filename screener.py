@@ -21,7 +21,8 @@ Filters (a row must pass ALL five):
   1. Price within 10% of its 52-week high: (price_52_week_high / close) - 1
      is between MIN_PCT_BELOW_52W_HIGH and MAX_PCT_BELOW_52W_HIGH.
   2. 1-month performance  > MIN_1M_PERF_PCT   (Perf.1M is in PERCENT units)
-  3. Volume               > MIN_VOLUME
+  3. 10-day average volume > MIN_VOLUME. The average, not the day's volume, so that a run early
+     in a market's trading day doesn't drop its stocks.
   4. close > SMA20
   5. close > SMA200
 
@@ -64,7 +65,8 @@ MIN_PCT_BELOW_52W_HIGH = 0.00
 MAX_PCT_BELOW_52W_HIGH = 0.10
 
 MIN_1M_PERF_PCT = 10.0      # Filter 2: Perf.1M threshold, in PERCENT (10 == +10%)
-MIN_VOLUME = 200_000        # Filter 3: minimum share volume
+MIN_VOLUME = 200_000        # Filter 3: minimum share volume, on VOLUME_FIELD
+VOLUME_FIELD = "average_volume_10d_calc"  # "volume" is the latest day's, partial while a market is open
 
 REQUIRE_ABOVE_SMA20 = True   # Filter 4: close > SMA20
 REQUIRE_ABOVE_SMA200 = True  # Filter 5: close > SMA200
@@ -79,6 +81,7 @@ FIELDS = [
     "name",
     "close",
     "volume",
+    VOLUME_FIELD,
     "price_52_week_high",
     "Perf.1M",
     "Perf.3M",
@@ -180,7 +183,7 @@ def build_payload(offset: int, asset_class: str) -> dict:
             },
             *momentum,
             *listing,
-            {"left": "volume", "operation": "greater", "right": MIN_VOLUME},
+            {"left": VOLUME_FIELD, "operation": "greater", "right": MIN_VOLUME},
         ],
         "sort": {"sortBy": "Perf.1M", "sortOrder": "desc"},
         "range": [offset, offset + PAGE_SIZE],
@@ -304,6 +307,7 @@ def to_output(df: pd.DataFrame) -> pd.DataFrame:
             "name": df["name"],
             "close": df["close"],
             "volume": df["volume"],
+            "avg_volume_10d": df[VOLUME_FIELD],
             "market_cap": df["market_cap_basic"],
             "sector": df["sector"],
             "Perf.1M": df["Perf.1M"],
@@ -555,7 +559,7 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: dict,
             "hi": (df["price_52_week_high"] / df["close"] - 1.0) * 100.0,
             "s20": (df["close"] / df["SMA20"] - 1.0) * 100.0,
             "s200": (df["close"] / df["SMA200"] - 1.0) * 100.0,
-            "vol": df["volume"],
+            "vol": df[VOLUME_FIELD],
             "ac": df["asset_class"],
             "fo": df["focus.tr"],
             "lv": gearing.where(geared, None),
@@ -678,7 +682,7 @@ def main() -> int:
             if path:
                 links.append({"id": page, "label": label, "href": Path(path).name})
 
-    print("Querying TradingView global scanner (server-side: 52w-high, Perf.1M, volume)...", file=sys.stderr)
+    print("Querying TradingView global scanner (server-side: 52w-high, Perf.1M, 10-day average volume)...", file=sys.stderr)
     total, raw = fetch_all()
     print(f"  server-side matches: {total}  (fetched {len(raw)} rows)", file=sys.stderr)
     spx, raw = add_vs_spx(raw)
