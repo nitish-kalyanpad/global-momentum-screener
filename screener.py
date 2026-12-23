@@ -360,7 +360,7 @@ def with_weekly(view: pd.DataFrame, weekly: dict | None) -> pd.DataFrame:
         return view
     sig, sparks = weekly["signals"], weekly["sparks"]
     view = view.copy()
-    for k in ("rs", "vu", "sk", "cf", "vst", "sl"):
+    for k in ("rs", "vu", "sk", "cf", "vst", "sl", "nh", "nho"):
         own = view[k] if k in view else None
         shared = pd.Series([sig.get(t, {}).get(k) for t in view["t"]], index=view.index, dtype=object)
         view[k] = shared if own is None else own.where(own.notna(), shared)
@@ -440,6 +440,41 @@ def render_rs_html(weekly: dict | None, links: list[dict] | None, path: str) -> 
         "title": "Relative Strength vs SPX",
         "min_market_cap": signals_floor(),
         "rs": {"period": rs.RS_PERIOD, "benchmark": rs.RS_BENCHMARK},
+        **weekly_meta(weekly, empty_weekly_info()),
+    }
+    view = with_weekly(view, weekly)
+    meta["charts"] = write_charts(path, view, weekly)
+    meta["group_total"] = weekly["info"].get("groups") if weekly else None
+    return fill_template(meta, view)
+
+
+def render_highs_html(weekly: dict | None, links: list[dict] | None, path: str) -> str:
+    """The multi-year highs page: stocks that broke above a high set years ago."""
+    import highs
+
+    rows = weekly["highs"] if weekly else pd.DataFrame()
+    view = pd.DataFrame() if rows.empty else pd.DataFrame({
+        **stock_view(rows, "last_close"),
+        "oh": rows["old_high"],
+        "od": rows["old_date"],
+        "yr": rows["years"],
+        "oe": rows["open_ended"],
+        "hy": rows["history_years"],
+        "bd": rows["break_date"],
+        "bw": rows["weeks_ago"],
+        "bl": rows["live"],
+        "ab": rows["above_old"],
+        "nhp": rows["new_high"],
+        "ofh": rows["off_high"],
+        "dp": rows["depth"],
+        "dq": rows["matches_tv"].map({True: "OK", False: "Check"}),
+        "dqg": rows["atr_gap"],
+    }).sort_values("yr", ascending=False)
+    meta = {
+        **page_meta("highs", links),
+        "title": "New Highs After Years",
+        "min_market_cap": signals_floor(),
+        "highs": {"min_years": highs.MIN_YEARS, "recent_weeks": highs.RECENT_WEEKS},
         **weekly_meta(weekly, empty_weekly_info()),
     }
     view = with_weekly(view, weekly)
@@ -608,6 +643,13 @@ def main() -> int:
         "a rising 50/200-day average or the weekly VStop (default: support.html; empty string to skip).",
     )
     parser.add_argument(
+        "--highs-html",
+        default="highs.html",
+        metavar="PATH",
+        help="Also write the multi-year highs page: stocks that broke above a weekly high set 2 or more "
+        "years earlier (default: highs.html; empty string to skip).",
+    )
+    parser.add_argument(
         "--refresh-history",
         action="store_true",
         help="Download every stock's weekly history again instead of using the saved copy.",
@@ -615,12 +657,14 @@ def main() -> int:
     args = parser.parse_args()
     weekly_pages = [(p, f) for p, f in (
         (args.vstop_html, render_vstop_html), (args.rs_html, render_rs_html), (args.support_html, render_support_html),
+        (args.highs_html, render_highs_html),
     ) if p]
     links = None
     if args.html and weekly_pages:
         links = [{"id": "momentum", "label": "Momentum", "href": Path(args.html).name}]
         for path, label, page in ((args.vstop_html, "Weekly VStop", "vstop"), (args.rs_html, "RS vs SPX", "rs"),
-                                  (args.support_html, "At Support", "support")):
+                                  (args.support_html, "At Support", "support"),
+                                  (args.highs_html, "Multi-Year Highs", "highs")):
             if path:
                 links.append({"id": page, "label": label, "href": Path(path).name})
 

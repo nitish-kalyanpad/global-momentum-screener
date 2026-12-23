@@ -339,6 +339,20 @@ tbody tr.gtr td { padding: 0 8px; }
       <button type="button" data-wk="all" aria-pressed="true">Above 0<span class="n" id="n-all"></span></button>
       <button type="button" data-wk="new" aria-pressed="false">Just crossed<span class="n" id="n-new"></span></button>
     </div>
+    <div class="seg" id="hiseg" role="group" aria-label="How old the broken high is" hidden>
+      <button type="button" data-wk="2" aria-pressed="true">2+ years<span class="n" id="n-hi-2"></span></button>
+      <button type="button" data-wk="3" aria-pressed="false">3+ years<span class="n" id="n-hi-3"></span></button>
+      <button type="button" data-wk="5" aria-pressed="false">5+ years<span class="n" id="n-hi-5"></span></button>
+      <button type="button" data-wk="10" aria-pressed="false" title="The old high is at the start of 10 years of history: the highest price in at least 10 years">10-year high<span class="n" id="n-hi-10"></span></button>
+    </div>
+    <label class="ctl" for="hiwin" id="hiwin-ctl" hidden>Broke out
+      <select id="hiwin">
+        <option value="0">this week</option>
+        <option value="1">in the last 2 weeks</option>
+        <option value="3">in the last 4 weeks</option>
+        <option value="12" selected>in the last 13 weeks</option>
+      </select>
+    </label>
     <div class="seg" id="spseg" role="group" aria-label="Kind of support" hidden>
       <button type="button" data-wk="all" aria-pressed="true">All<span class="n" id="n-sp-all"></span></button>
       <button type="button" data-wk="sw" aria-pressed="false">Swing low<span class="n" id="n-sp-sw"></span></button>
@@ -472,7 +486,15 @@ const COLS = [
   { k: 'cf', label: 'Confluence', cls: 'n', sort: 'num', pg: 'support', tip: 'How many of the four kinds of support the price is at now' },
   { k: 'hd', label: 'Held', sort: 'str', pg: 'support', tip: 'Yes: this week\'s low went down to a level and the close is back above it' },
   { k: 'pb', label: 'Pullback', cls: 'n', sort: 'num', pg: 'support', tip: 'Latest close below the highest high of the last 13 weeks, in %' },
-  { k: 'dq', label: 'Data', sort: 'str', pg: ['vstop', 'rs', 'support'], tip: 'OK: the weekly history used here matches TradingView (ATR within 3%). Check: Yahoo\'s history differs, so the value may not match TradingView\'s chart' },
+  { k: 'oh', label: 'Old High', cls: 'n', sort: 'num', pg: 'highs', tip: 'The highest weekly high before the breakout, in the quote currency (split-adjusted)' },
+  { k: 'od', label: 'Old High Week', sort: 'str', pg: 'highs', tip: 'The week the old high was set' },
+  { k: 'yr', label: 'Years Since', cls: 'n', sort: 'num', pg: 'highs', tip: 'Years between the old high and the breakout. "+" means the old high is at the start of the 10 years of history, so it may be older still (or the listing week)' },
+  { k: 'bw', label: 'Broke Out', cls: 'n', sort: 'num', pg: 'highs', tip: 'When the weekly high first went above the old high' },
+  { k: 'ab', label: 'Above Old High', cls: 'n', sort: 'num', pg: 'highs', tip: 'Latest close above the old high, in %' },
+  { k: 'ofh', label: 'Off New High', cls: 'n', sort: 'num', pg: 'highs', tip: 'Latest close below the highest high since the breakout, in %' },
+  { k: 'dp', label: 'Deepest Fall', cls: 'n', sort: 'num', pg: 'highs', tip: 'How far the price fell below the old high between it and the breakout, in %' },
+  { k: 'nh', label: 'Multi-Yr High', cls: 'n', sort: 'num', only: ['stock'], weekly: true, pg: ['momentum', 'vstop', 'rs', 'support'], tip: 'Broke above a high set this many years earlier, in the last 13 weeks, and still closes above it (see the Multi-Year Highs page)' },
+  { k: 'dq', label: 'Data', sort: 'str', pg: ['vstop', 'rs', 'support', 'highs'], tip: 'OK: the weekly history used here matches TradingView (ATR within 3%). Check: Yahoo\'s history differs, so the value may not match TradingView\'s chart' },
   { k: 'pf', label: '1M Perf', cls: 'n', sort: 'num', tip: 'Performance over the last month (Perf.1M), in the quote currency' },
   { k: 'p3', label: '3M Perf', cls: 'n', sort: 'num', only: ['etf'], tip: 'Performance over the last 3 months, in the quote currency' },
   { k: 'p6', label: '6M Perf', cls: 'n', sort: 'num', only: ['etf'], tip: 'Performance over the last 6 months, in the quote currency' },
@@ -502,11 +524,13 @@ const GSEL = new Set();   // groups picked in the panel; empty = all
 let gShowAll = false;
 const GTOP = 10;          // groups shown before "Show all"
 const GROUP_NAMES = { in: ['industry', 'industries', 'Industry'], se: ['sector', 'sectors', 'Sector'] };
-const state = { view: (() => { try { return localStorage.getItem('view') === 'charts' ? 'charts' : 'table'; } catch { return 'table'; } })(), chips: new Set(), etfSma: true, ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : 'done', key: { vstop: 'mc', rs: 'rs', support: 'cf' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
+const state = { view: (() => { try { return localStorage.getItem('view') === 'charts' ? 'charts' : 'table'; } catch { return 'table'; } })(), chips: new Set(), etfSma: true, ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : PAGE_ID === 'highs' ? '2' : 'done', hw: 12, key: { vstop: 'mc', rs: 'rs', support: 'cf', highs: 'yr' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
 // ETF rows include funds that only beat SPX, so they need the chosen 1M rule applied here
 const passesBar = (r, bar) => r.ac !== 'etf' || ((!state.etfSma || r.s20 > 0) &&
   (bar === 'perf' ? r.pf > DATA.meta.min_perf : r['vs' + bar[0]] > 0));
-const passesWeek = (r, wk) => PAGE_ID === 'vstop' ? r.wk === wk : PAGE_ID === 'rs' ? wk === 'all' || r.nw
+// bw: weekly bars since the break (0 = the latest bar)
+const passesHigh = (r, wk) => (wk === '10' ? r.oe && r.hy >= 9.5 : r.yr >= +wk) && r.bw <= state.hw;
+const passesWeek = (r, wk) => PAGE_ID === 'highs' ? passesHigh(r, wk) : PAGE_ID === 'vstop' ? r.wk === wk : PAGE_ID === 'rs' ? wk === 'all' || r.nw
   : PAGE_ID === 'support' ? wk === 'all' || isNum(r['l' + wk]) : true;
 // the support page shows the level of the chosen kind, or the nearest one under "All"
 const SP_NEAREST = new Map();
@@ -542,6 +566,7 @@ const CHIPS = [
   { k: 'rs', label: 'RS > 0', weekly: true, tip: 'Weekly RS vs SPX (50) above zero', test: r => r.rs > 0, skip: 'rs' },
   { k: 'vu', label: 'VStop up', weekly: true, tip: 'Weekly VStop pointing up', test: r => r.vu === true },
   { k: 'sp', label: 'At support', weekly: true, tip: 'At a support level now (see the At Support page)', test: r => !!r.sk, skip: 'support' },
+  { k: 'nh', label: 'Multi-year high', weekly: true, tip: 'Broke above a high from 2+ years ago in the last 13 weeks and still closes above it', test: r => isNum(r.nh), skip: 'highs' },
   { k: 'wl', label: '★ Watchlist', tip: 'Only stocks you starred', test: r => WL.has(r.t) },
   { k: 'nw', label: 'New', tip: 'Only rows that weren\'t here the last time you opened this page', test: r => NEW.has(r.t) },
 ];
@@ -724,7 +749,7 @@ function sparkCell(r) {
   const pts = lv.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${y(v)}`).join(' ');
   const span = r.shi - r.slo, price = v => r.slo + v / 63 * span;
   const chg = isNum(span) ? (price(lv[n - 1]) / price(lv[0]) - 1) * 100 : null;
-  const level = PAGE_ID === 'support' ? r.sl : PAGE_ID === 'vstop' ? r.vst : null;
+  const level = PAGE_ID === 'support' ? r.sl : PAGE_ID === 'vstop' ? r.vst : PAGE_ID === 'highs' ? r.oh : null;
   let line = '';
   if (isNum(level) && span > 0) {
     const v = (level - r.slo) / span * 63;
@@ -734,6 +759,9 @@ function sparkCell(r) {
   return `<td class="spk" title="${esc(label)}"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${line}<polyline points="${pts}" fill="none" stroke="var(--${chg >= 0 ? 'up' : 'down'})" stroke-width="1.5" stroke-linejoin="round"/></svg></td>`;
 }
 
+const fmtMonthYear = d => new Date(d + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const fmtYears = (y, open) => isNum(y) ? `${y.toFixed(1)}y${open ? '+' : ''}` : '–';
+const fmtAgo = r => !isNum(r.bw) ? '–' : r.bw === 0 ? (r.bl ? 'This week' : 'Latest week') : r.bw === 1 ? '1 wk ago' : `${r.bw} wks ago`;
 const pctCell = v => `<td class="n ${isNum(v) && v < 0 ? 'neg' : ''}">${fmtPct(v, true)}</td>`;
 const CELLS = {
   no: (r, n) => `<td class="n dim">${n}</td>`,
@@ -774,6 +802,14 @@ const CELLS = {
   p50: r => pctCell(r.p50),
   sk: r => r.sk ? `<td class="sec">${esc(r.sk)}</td>` : '<td class="dim">–</td>',
   sl: r => `<td class="n">${fmtPx(r.sl)}</td>`,
+  oh: r => `<td class="n">${fmtPx(r.oh)}</td>`,
+  od: r => `<td>${r.od ? fmtMonthYear(r.od) : '–'}</td>`,
+  yr: r => `<td class="n"><b>${fmtYears(r.yr, r.oe)}</b></td>`,
+  bw: r => `<td class="n">${fmtAgo(r)}</td>`,
+  ab: r => pctCell(r.ab),
+  ofh: r => pctCell(r.ofh),
+  dp: r => `<td class="n">${isNum(r.dp) ? '−' + fmtPct(r.dp, false) : '–'}</td>`,
+  nh: r => isNum(r.nh) ? `<td class="n pf">${fmtYears(r.nh, r.nho)}</td>` : '<td class="dim">–</td>',
   sd: r => `<td class="n">${isNum(r.sd) ? r.sd.toFixed(2) + ' ATR' : '–'}</td>`,
   cf: r => `<td class="n">${fmtInt(r.cf)}</td>`,
   hd: r => r.hd ? '<td class="pf">Yes</td>' : '<td class="dim">–</td>',
@@ -835,7 +871,7 @@ function chartGeom(d, level) {
 const weekOf = (d, i) => new Date(Date.parse(d.last + 'T00:00:00Z') - (d.n - 1 - i) * 7 * 864e5);
 const fmtMonth = dt => dt.toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' });
 function chartSvg(r, d, uid) {
-  const level = PAGE_ID === 'support' ? r.sl : null;
+  const level = PAGE_ID === 'support' ? r.sl : PAGE_ID === 'highs' ? r.oh : null;
   const g = chartGeom(d, level), { W, H, L, R, T, B } = CH;
   const right = W - R, tick = Math.max(1, g.bw * 0.4);
   let svg = `<defs><clipPath id="c${uid}"><rect x="${L}" y="${T}" width="${right - L}" height="${H - T - B}"/></clipPath></defs>`;
@@ -877,6 +913,9 @@ function cardFacts(r) {
   } else if (PAGE_ID === 'support') {
     f.push(`<b>${esc(r.sk)}</b>`, `<b>${isNum(r.sd) ? r.sd.toFixed(2) : '–'}</b> ATR above`);
     if (r.hd) f.push('<span class="pf">Held</span>');
+  } else if (PAGE_ID === 'highs') {
+    f.push(`Old high <b>${fmtPx(r.oh)}</b> (${r.od ? fmtMonthYear(r.od) : '–'})`, `<b>${fmtYears(r.yr, r.oe)}</b> ago`,
+      `Broke out <b>${fmtAgo(r).toLowerCase()}</b>`, `above it ${pctSpan(r.ab)}`);
   } else if (PAGE_ID === 'rs') {
     f.push(`<b>${fmtInt(r.wa)}</b> weeks &gt; 0`, `50W ${pctSpan(r.p50)}`);
   } else if (r.ac === 'etf') {
@@ -888,6 +927,7 @@ function cardFacts(r) {
     f.push(`RS ${pctSpan(r.rs, 'rs')}`);
     if (PAGE_ID !== 'vstop' && r.vu != null) f.push(`VStop <span class="${r.vu ? 'pf' : 'neg'}">${r.vu ? 'Up' : 'Down'}</span>`);
     if (PAGE_ID !== 'support' && r.sk) f.push(`At <b>${esc(r.sk)}</b>`);
+    if (PAGE_ID !== 'highs' && isNum(r.nh)) f.push(`<span class="pf">${fmtYears(r.nh, r.nho)} high</span>`);
   }
   return f.map(x => `<span>${x}</span>`).join('');
 }
@@ -1082,6 +1122,12 @@ function renderRules() {
       `<b>${ALL_ROWS.length.toLocaleString('en-US')}</b> of ${w.checked.toLocaleString('en-US')} stocks (<b>${share.toFixed(1)}%</b>) are at support · pulled back ≥ <b>${v.pullback_atr}</b> weekly ATR from the ${v.pullback_weeks}-week high to a swing low, an old high it broke out above, a rising <b>50D</b> or <b>200D</b> SMA, or a rising weekly <b>VStop</b> · close within <b>${v.near_atr}</b> ATR above it, or tested and held this week · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b>`;
     return;
   }
+  if (PAGE_ID === 'highs') {
+    const v = m.highs, w = m.weekly;
+    $('rules').innerHTML =
+      `Weekly high went above the highest weekly high of the previous <b>${v.min_years}+ years</b>, within the last <b>${v.recent_weeks}</b> weekly bars, and the latest close is still above that old high · up to 10 years of split-adjusted history · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
+    return;
+  }
   if (PAGE_ID === 'rs') {
     const v = m.rs, w = m.weekly;
     const spx = isNum(w.spx_50w) ? ` (SPX <b>${fmtPct(w.spx_50w, true)}</b> over 50 weeks)` : '';
@@ -1119,6 +1165,13 @@ function init() {
     $('n-sp-all').textContent = ALL_ROWS.length.toLocaleString('en-US');
     ['sw', 'br', 'ma', 'vs'].forEach(k => { $(`n-sp-${k}`).textContent = ALL_ROWS.filter(r => isNum(r['l' + k])).length.toLocaleString('en-US'); });
     document.querySelectorAll('#spseg button').forEach(b => b.addEventListener('click', () => { state.wk = b.dataset.wk; pickSupportLevels(state.wk); setClass('stock', false); }));
+  }
+  if (PAGE_ID === 'highs') {
+    $('acseg').hidden = true; $('hiseg').hidden = false; $('hiwin-ctl').hidden = false;
+    const counts = () => ['2', '3', '5', '10'].forEach(k => { $(`n-hi-${k}`).textContent = ALL_ROWS.filter(r => passesHigh(r, k)).length.toLocaleString('en-US'); });
+    counts();
+    document.querySelectorAll('#hiseg button').forEach(b => b.addEventListener('click', () => { state.wk = b.dataset.wk; setClass('stock', false); }));
+    $('hiwin').addEventListener('change', e => { state.hw = +e.target.value; counts(); setClass('stock', false); });
   }
   if (PAGE_ID === 'rs') {
     $('acseg').hidden = true; $('rsseg').hidden = false;
@@ -1269,6 +1322,7 @@ const BREADTH = {
   vstop: { key: 'vu', title: 'Share of stocks with the weekly VStop up' },
   rs: { key: 'rs', title: 'Share of stocks with RS vs SPX above 0' },
   support: { key: 'sp', title: 'Share of stocks at support' },
+  highs: { key: 'nh', title: 'Share of stocks breaking a 2+ year high, each week' },
 };
 const fmtWeek = w => new Date(w + 'T00:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 function renderInsights() {
@@ -1296,7 +1350,9 @@ function renderBreadth(cfg, b) {
   // drawn at the panel's own width, so text keeps its size on a phone
   const W = Math.round(Math.max(280, el.getBoundingClientRect().width || 600)), H = 120, L = 34, R = 8, T = 8, B = 18;
   el.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  const vmax = cfg.key === 'sp' ? Math.max(10, Math.ceil(Math.max(...pts.map(p => p.v)) / 10) * 10) : 100;
+  const top = Math.max(...pts.map(p => p.v));
+  const vmax = cfg.key === 'sp' ? Math.max(10, Math.ceil(top / 10) * 10)
+    : cfg.key === 'nh' ? [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100].find(v => v >= top) || 100 : 100;
   const x = i => L + i / (pts.length - 1) * (W - L - R), y = v => T + (1 - v / vmax) * (H - T - B);
   const ticks = [0, vmax / 2, vmax];
   let svg = ticks.map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${v}%</text>`).join('');
@@ -1331,7 +1387,7 @@ function renderBreadth(cfg, b) {
     (cfg.key === 'sp' ? ' Past weeks use the 10- and 40-week averages in place of the 50- and 200-day ones.' : '');
 }
 function renderTrack(t) {
-  const keys = { vstop: ['vstop'], rs: ['rs_cross'], support: ['support', 'support_sw', 'support_br', 'support_ma', 'support_vs', 'support_rs'] }[PAGE_ID];
+  const keys = { vstop: ['vstop'], rs: ['rs_cross'], support: ['support', 'support_sw', 'support_br', 'support_ma', 'support_vs', 'support_rs'], highs: ['ath', 'ath5'] }[PAGE_ID];
   const hz = t.horizons;
   $('track-h').textContent = `How this signal did · last ${Math.round(t.weeks / 52)} years`;
   $('track-head').innerHTML = `<tr><th>Signal</th><th class="n">Cases</th>${hz.map(h => `<th class="n">${h}W median</th><th class="n">${h}W rose</th>`).join('')}</tr>`;
@@ -1347,14 +1403,15 @@ function renderTrack(t) {
   }).join('');
   $('track-note').textContent = 'Price change 4, 8 and 13 weeks after the signal, in the quote currency, against all stocks in the same weeks (“vs”). ' +
     `Medians, so a few huge moves don’t swamp them. Only today’s stocks of $${fmtCap(DATA.meta.weekly.min_market_cap)} or more are included, so companies that shrank or disappeared are missing; that flatters every row, the comparison included.` +
-    (PAGE_ID === 'support' ? ' A case is the first week of a stretch at support; past weeks use the 10- and 40-week averages.' : '');
+    (PAGE_ID === 'support' ? ' A case is the first week of a stretch at support; past weeks use the 10- and 40-week averages.' : '') +
+    (PAGE_ID === 'highs' ? ' A case is the week the high first went above the old one, whether or not it held; old highs can only be found within the history, which reaches back up to 10 years.' : '');
 }
 
 function setClass(ac, updateHash = true) {
   state.ac = ac; state.ex = ''; state.cn = ''; state.page = 1;
   if (!hasCol(COLS.find(c => c.k === state.key))) { state.key = 'pf'; state.dir = -1; }
   document.querySelectorAll('#acseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ac === ac)));
-  document.querySelectorAll('#wkseg button, #rsseg button, #spseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wk === state.wk)));
+  document.querySelectorAll('#wkseg button, #rsseg button, #spseg button, #hiseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wk === state.wk)));
   $('bar-ctl').hidden = $('sma-ctl').hidden = ac !== 'etf';
   $('mc-ctl').hidden = $('cn-ctl').hidden = ac === 'crypto';
   $('mc-label').textContent = ac === 'etf' ? 'AUM' : 'Market cap';

@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import highs as hi
 import history
 import rs as rsmod
 import support as sp
@@ -47,6 +48,8 @@ SIGNALS = {  # track record rows, in page order
     "support_ma": "Reached a rising 10/40-week average",
     "support_vs": "Reached the rising VStop",
     "support_rs": "Reached support with RS above 0",
+    "ath": "Broke a high from 2+ years ago",
+    "ath5": "Broke a high from 5+ years ago",
 }
 
 
@@ -110,11 +113,12 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
     todo_weeks = [w for w in weeks if w not in saved_support]
     new_support = {w: {"checked": 0, "at": {}} for w in todo_weeks}
 
-    flips, rs_rows, sup_rows = [], [], []
+    flips, rs_rows, sup_rows, high_rows = [], [], [], []
+    breaks_now = 0
     signals: dict[str, dict] = {}
     sparks: dict[str, tuple] = {}
     charts: dict[str, list] = {}
-    breadth = defaultdict(lambda: [0, 0, 0])      # week -> [stocks, RS > 0, VStop up]
+    breadth = defaultdict(lambda: [0, 0, 0, 0])   # week -> [stocks, RS > 0, VStop up, multi-year high broken]
     base = defaultdict(list)                      # (week, h) -> every stock's return
     events: list[tuple[str, pd.Timestamp, int, float]] = []
     kept: dict[str, tuple] = {}                   # ticker -> (index, closes, rs) for support events
@@ -157,6 +161,13 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
                              **{f"dist_{k}": now_sup["hits"][k][1] if k in now_sup["hits"] else None for k in sp.KINDS},
                              **quality})
 
+        # a new high after years
+        brk, prev_at = hi.old_high_breaks(h)
+        breaks_now += bool(brk[-1])
+        high = hi.high_record(idx, h, l, c, brk, prev_at, complete)
+        if high:
+            high_rows.append({**row, **high, **quality})
+
         signals[t] = {
             "rs": float(rs[-1]) if np.isfinite(rs[-1]) else None,
             "vu": bool(up[-1]),
@@ -164,6 +175,8 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
             "cf": now_sup["confluence"] if now_sup else 0,
             "vst": float(stop[-1]),
             "sl": now_sup["level"] if now_sup else None,
+            "nh": round(high["years"], 1) if high else None,
+            "nho": bool(high["open_ended"]) if high else None,
         }
         sparks[t] = spark(c)
         charts[t] = chart(h, l, c, stop) + [idx[-1].strftime("%Y-%m-%d")]
@@ -181,6 +194,7 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
             b[0] += 1
             b[1] += bool(np.isfinite(rs[i]) and rs[i] > 0)
             b[2] += bool(up[i])
+            b[3] += bool(brk[i])
             for hz in HORIZONS:
                 r = fwd[hz][i]
                 if np.isfinite(r):
@@ -189,6 +203,10 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
                         events.append(("vstop", w, hz, r))
                     if i > 0 and np.isfinite(rs[i]) and rs[i] > 0 and np.isfinite(rs[i - 1]) and rs[i - 1] <= 0:
                         events.append(("rs_cross", w, hz, r))
+                    if brk[i]:
+                        events.append(("ath", w, hz, r))
+                        if i - prev_at[i] >= 5 * hi.WEEKS_PER_YEAR:
+                            events.append(("ath5", w, hz, r))
         if todo_weeks:
             sma10 = df["Close"].rolling(10).mean().to_numpy(float)
             sma40 = df["Close"].rolling(40).mean().to_numpy(float)
@@ -246,6 +264,7 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
             "rs": b[1] / b[0] * 100,
             "vu": b[2] / b[0] * 100,
             "sp": len(s["at"]) / s["checked"] * 100 if s and s["checked"] else None,
+            "nh": b[3] / b[0] * 100,
         })
     now_point = None
     if checked:
@@ -254,6 +273,7 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
             "rs": sum(1 for v in signals.values() if v["rs"] is not None and v["rs"] > 0) / checked * 100,
             "vu": sum(v["vu"] for v in signals.values()) / checked * 100,
             "sp": len(sup_rows) / checked * 100,
+            "nh": breaks_now / checked * 100,
         }
 
     history.save_cache(cache, cache_path)
@@ -273,7 +293,7 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
           f"{int((flips_df.get('week') == 'live').sum()) if len(flips_df) else 0} this week so far · "
           f"RS: {len(rs_df)} above 0 · Support: {len(sup_df)} of {checked}", file=sys.stderr)
     return {
-        "flips": flips_df, "rs": rs_df, "support": sup_df, "signals": signals, "sparks": sparks, "charts": charts,
+        "flips": flips_df, "rs": rs_df, "support": sup_df, "highs": pd.DataFrame(high_rows), "signals": signals, "sparks": sparks, "charts": charts,
         "breadth": {"weeks": series, "now": now_point}, "track": track, "info": info,
     }
 
