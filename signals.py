@@ -109,6 +109,10 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
     t0 = time.monotonic()
     weeks = history_weeks(now)
     week_set = set(weeks)
+    # past support covers the stocks of its time, so start it again when the universe rule changes
+    rule = f"{history.VOLUME_FIELD}>{history.MIN_VOLUME}"
+    if cache.get("support_rule") != rule:
+        cache["support"], cache["support_rule"] = {}, rule
     saved_support = cache.setdefault("support", {})
     todo_weeks = [w for w in weeks if w not in saved_support]
     new_support = {w: {"checked": 0, "at": {}} for w in todo_weeks}

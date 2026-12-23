@@ -40,7 +40,10 @@ TIME_BUDGET_S = 900         # stop asking Yahoo after this long, and report what
 THROTTLED = 0.5             # a batch with more than this share missing means Yahoo is refusing
 BACKOFF_S = (30, 60, 120)   # pauses before retrying a refused batch
 MIN_REFUSED = 20            # fewer missing than this is never treated as refusal
-MIN_VOLUME = 200_000        # same liquidity floor as the momentum screen
+# Liquidity floor for the weekly screens. The 10-day average, unlike the day's volume the momentum
+# screen uses, doesn't drop stocks on a quiet day or before their market has traded.
+MIN_VOLUME = 200_000
+VOLUME_FIELD = "average_volume_10d_calc"
 
 # Yahoo symbol suffixes per TradingView exchange, tried in order. Exchanges left out are not on
 # Yahoo (Abu Dhabi, Moscow, Lagos, Nairobi, Muscat, Iceland). Bursa Malaysia uses numeric codes,
@@ -91,7 +94,7 @@ def scan(scan_url: str, payload: dict) -> list[dict]:
 
 def fetch_universe(scan_url: str, stock_types: dict, min_market_cap: float) -> pd.DataFrame:
     columns = ["name", "exchange", "description", "sector", "industry", "country", "currency",
-               "market_cap_basic", "close", "volume", "Perf.1M", "Perf.W", *TV_WEEK, "ATR|1W",
+               "market_cap_basic", "close", VOLUME_FIELD, "Perf.1M", "Perf.W", *TV_WEEK, "ATR|1W",
                "SMA50", "SMA50[1]", "SMA200", "SMA200[1]"]
     rows, offset = [], 0
     while True:
@@ -100,7 +103,7 @@ def fetch_universe(scan_url: str, stock_types: dict, min_market_cap: float) -> p
             "columns": columns,
             "filter": [
                 {"left": "market_cap_basic", "operation": "egreater", "right": min_market_cap},
-                {"left": "volume", "operation": "greater", "right": MIN_VOLUME},
+                {"left": VOLUME_FIELD, "operation": "greater", "right": MIN_VOLUME},
                 {"left": "is_primary", "operation": "equal", "right": True},
             ],
             "filter2": stock_types,

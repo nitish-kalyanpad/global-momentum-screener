@@ -502,7 +502,7 @@ const COLS = [
   { k: 'hi', pg: 'momentum', label: 'Below 52W High', cls: 'n', sort: 'num', tip: '(52-week high / close − 1) × 100' },
   { k: 's20', pg: 'momentum', label: 'vs SMA20', cls: 'n', sort: 'num', tip: 'Close above the 20-day SMA, in %' },
   { k: 's200', pg: 'momentum', label: 'vs SMA200', cls: 'n', sort: 'num', tip: 'Close above the 200-day SMA, in %' },
-  { k: 'vol', label: 'Volume', cls: 'n', sort: 'num' },
+  { k: 'vol', label: PAGE_ID === 'momentum' ? 'Volume' : 'Avg Vol 10D', cls: 'n', sort: 'num', tip: PAGE_ID === 'momentum' ? 'Shares traded on the latest day' : 'Average shares traded per day over the last 10 days' },
 ];
 const ALL_ROWS = DATA.rows.map(r => ({ ...r, ac: r.ac || 'stock' }));
 const $ = id => document.getElementById(id);
@@ -993,7 +993,7 @@ function renderGroups() {
   $('groups-h').textContent = `${Title === 'Industry' ? 'Industries' : 'Sectors'} in this list · ${stats.length} ${many}, ${big} with ${Math.max(GSET.min, 2)}+ stocks`;
   const hasTot = stats.some(g => isNum(g.sh));
   $('groups-note').textContent = `Click ${one === 'industry' ? 'an industry' : 'a sector'} to see only its stocks; click more to add them.` +
-    (hasTot ? ` Share = stocks in this list out of all the ${one}'s stocks of $${fmtCap(DATA.meta.weekly_floor || (DATA.meta.weekly || {}).min_market_cap || 1e9)}+ with volume over ${DATA.meta.min_volume.toLocaleString('en-US')}.` : '');
+    (hasTot ? ` Share = stocks in this list out of all the ${one}'s stocks of $${fmtCap(DATA.meta.weekly_floor || (DATA.meta.weekly || {}).min_market_cap || 1e9)}+ with 10-day average volume over ${DATA.meta.min_volume.toLocaleString('en-US')}.` : '');
   const max = Math.max(1, ...stats.map(g => g.n));
   const shown = gShowAll ? stats : stats.filter((g, i) => i < GTOP || GSEL.has(g.k));
   const head = `<div class="gcols"><span>${Title}</span><span>Stocks</span><span></span><span>${hasTot ? 'Share' : ''}</span><span>Median 1M</span></div>`;
@@ -1113,19 +1113,19 @@ function renderRules() {
   if (PAGE_ID === 'vstop') {
     const v = m.vstop, w = m.weekly;
     $('rules').innerHTML =
-      `Weekly <b>Volatility Stop</b> (length <b>${v.length}</b>, close, <b>${v.multiplier}×</b> ATR) just turned up · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
+      `Weekly <b>Volatility Stop</b> (length <b>${v.length}</b>, close, <b>${v.multiplier}×</b> ATR) just turned up · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · 10-day average volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
     return;
   }
   if (PAGE_ID === 'support') {
     const v = m.support, w = m.weekly, share = w.checked ? ALL_ROWS.length / w.checked * 100 : 0;
     $('rules').innerHTML =
-      `<b>${ALL_ROWS.length.toLocaleString('en-US')}</b> of ${w.checked.toLocaleString('en-US')} stocks (<b>${share.toFixed(1)}%</b>) are at support · pulled back ≥ <b>${v.pullback_atr}</b> weekly ATR from the ${v.pullback_weeks}-week high to a swing low, an old high it broke out above, a rising <b>50D</b> or <b>200D</b> SMA, or a rising weekly <b>VStop</b> · close within <b>${v.near_atr}</b> ATR above it, or tested and held this week · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b>`;
+      `<b>${ALL_ROWS.length.toLocaleString('en-US')}</b> of ${w.checked.toLocaleString('en-US')} stocks (<b>${share.toFixed(1)}%</b>) are at support · pulled back ≥ <b>${v.pullback_atr}</b> weekly ATR from the ${v.pullback_weeks}-week high to a swing low, an old high it broke out above, a rising <b>50D</b> or <b>200D</b> SMA, or a rising weekly <b>VStop</b> · close within <b>${v.near_atr}</b> ATR above it, or tested and held this week · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · 10-day average volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b>`;
     return;
   }
   if (PAGE_ID === 'highs') {
     const v = m.highs, w = m.weekly;
     $('rules').innerHTML =
-      `Weekly high went above the highest weekly high of the previous <b>${v.min_years}+ years</b>, within the last <b>${v.recent_weeks}</b> weekly bars, and the latest close is still above that old high · up to 10 years of split-adjusted history · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
+      `Weekly high went above the highest weekly high of the previous <b>${v.min_years}+ years</b>, within the last <b>${v.recent_weeks}</b> weekly bars, and the latest close is still above that old high · up to 10 years of split-adjusted history · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · 10-day average volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
     return;
   }
   if (PAGE_ID === 'rs') {
@@ -1133,7 +1133,7 @@ function renderRules() {
     const spx = isNum(w.spx_50w) ? ` (SPX <b>${fmtPct(w.spx_50w, true)}</b> over 50 weeks)` : '';
     const when = state.wk === 'new' ? ' · crossed above 0 on the latest weekly bar' : '';
     $('rules').innerHTML =
-      `Weekly <b>RS</b> vs <b>${esc(v.benchmark)}</b>, period <b>${v.period}</b> &gt; <b>0</b>${spx}${when} · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
+      `Weekly <b>RS</b> vs <b>${esc(v.benchmark)}</b>, period <b>${v.period}</b> &gt; <b>0</b>${spx}${when} · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · 10-day average volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
     return;
   }
   const etf = state.ac === 'etf', per = etf && state.bar !== 'perf' ? state.bar : '1m';

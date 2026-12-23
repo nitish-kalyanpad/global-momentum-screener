@@ -348,7 +348,7 @@ def stock_view(rows: pd.DataFrame, price: str = "close") -> dict:
         "px": rows[price],
         "cur": rows["currency"],
         "pf": rows["Perf.1M"],
-        "vol": rows["volume"],
+        "vol": rows["average_volume_10d_calc"],
         "ac": "stock",
     }
 
