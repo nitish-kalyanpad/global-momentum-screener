@@ -1,7 +1,12 @@
 name: Run screener
 
-# Manual only: open the Actions tab (or the GitHub mobile app), pick "Run screener", tap Run workflow.
+# Runs every day just after 7pm UAE time. To run it at any other time, use the site's Run button, or
+# open the Actions tab (or the GitHub mobile app), pick "Run screener", tap Run workflow.
 on:
+  schedule:
+    # Cron is in UTC: 15:03 UTC = 19:03 in the UAE, which has no daylight saving. A few minutes past
+    # the hour because GitHub delays, and sometimes drops, runs scheduled for exactly :00.
+    - cron: "3 15 * * *"
   workflow_dispatch:
     inputs:
       min_market_cap:
