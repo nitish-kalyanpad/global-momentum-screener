@@ -1,17 +1,13 @@
 name: Run screener
 
-# Runs every hour while any market the screen covers is open. To run it at any other time, use the
-# site's Run button, or open the Actions tab (or the GitHub mobile app), pick "Run screener", tap
+# Runs every hour from 6pm to midnight UAE time, Monday to Friday. To run it at any other time, use
+# the site's Run button, or open the Actions tab (or the GitHub mobile app), pick "Run screener", tap
 # Run workflow.
 on:
   schedule:
-    # Cron is in UTC. From New Zealand's Monday open to the US close on Friday some market is nearly
-    # always open; on Sunday only the Gulf and Egypt trade. Minute 23 leaves room for prices that
-    # arrive 15 minutes late, and avoids :00, when GitHub delays and sometimes drops scheduled runs.
-    - cron: "23 21-23 * * 0"  # Sunday night: New Zealand's Monday open
-    - cron: "23 0-23 * * 1-4"
-    - cron: "23 0-21 * * 5"   # Friday, until after the US close
-    - cron: "23 6-13 * * 0"   # Sunday: Saudi Arabia, Kuwait, Qatar, Egypt
+    # Cron is in UTC: 14:03 to 20:03 UTC = 18:03 to 00:03 in the UAE, which has no daylight saving. A
+    # few minutes past the hour because GitHub delays, and sometimes drops, runs set for exactly :00.
+    - cron: "3 14-20 * * 1-5"
   workflow_dispatch:
     inputs:
       min_market_cap:
