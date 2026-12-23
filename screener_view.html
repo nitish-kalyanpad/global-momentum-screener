@@ -1142,7 +1142,8 @@ function renderRules() {
   const perf = etf && state.bar !== 'perf' ? `${per.toUpperCase()} performance in USD beats <b>SPX</b>` : `1M performance &gt; <b>${m.min_perf}%</b>`;
   const smas = etf && !state.etfSma ? 'close &gt; <b>SMA200</b>' : 'close &gt; <b>SMA20</b> and <b>SMA200</b>';
   $('rules').innerHTML =
-    `Within <b>${m.max_below_high}%</b> of 52-week high · ${perf}${spx} · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · ${smas}`;
+    `Within <b>${m.max_below_high}%</b> of 52-week high · ${perf}${spx} · volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · ${smas}` +
+    (state.ac === 'stock' && m.primary_only ? ' · primary listings only' : '');
 }
 
 function init() {

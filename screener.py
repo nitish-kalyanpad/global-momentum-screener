@@ -14,6 +14,9 @@ an S&P 500 tracker priced in pounds seems to beat SPX whenever the pound falls. 
 can swap filter 2 for "beats SPX" over 1, 3 or 6 months on ETFs, and switch filter 4 off for
 them; the CSV always applies the filters as written.
 
+Stocks are limited to each company's primary listing, as the weekly screens are (history.py).
+That removes duplicates such as BCBA:MSFT, and also US-traded ADRs whose main listing is abroad.
+
 Filters (a row must pass ALL five):
   1. Price within 10% of its 52-week high: (price_52_week_high / close) - 1
      is between MIN_PCT_BELOW_52W_HIGH and MAX_PCT_BELOW_52W_HIGH.
@@ -65,6 +68,8 @@ MIN_VOLUME = 200_000        # Filter 3: minimum share volume
 
 REQUIRE_ABOVE_SMA20 = True   # Filter 4: close > SMA20
 REQUIRE_ABOVE_SMA200 = True  # Filter 5: close > SMA200
+
+PRIMARY_LISTINGS_ONLY = True  # Stocks only: one row per company, no secondary listings or ADRs
 
 # --------------------------------------------------------------------------- #
 
@@ -154,6 +159,9 @@ def build_payload(offset: int, asset_class: str) -> dict:
     momentum = [{"left": "Perf.1M", "operation": "greater", "right": MIN_1M_PERF_PCT}]
     if asset_class == "etf":
         momentum = []  # applied in apply_client_side_filters, which also keeps SPX beaters
+    listing = []
+    if asset_class == "stock" and PRIMARY_LISTINGS_ONLY:
+        listing = [{"left": "is_primary", "operation": "equal", "right": True}]
     return {
         "markets": [],
         "filter2": ASSET_CLASSES[asset_class],
@@ -171,6 +179,7 @@ def build_payload(offset: int, asset_class: str) -> dict:
                 ],
             },
             *momentum,
+            *listing,
             {"left": "volume", "operation": "greater", "right": MIN_VOLUME},
         ],
         "sort": {"sortBy": "Perf.1M", "sortOrder": "desc"},
@@ -560,6 +569,7 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: dict,
         **page_meta("momentum", links),
         "max_below_high": MAX_PCT_BELOW_52W_HIGH * 100,
         "min_perf": MIN_1M_PERF_PCT,
+        "primary_only": PRIMARY_LISTINGS_ONLY,
         "min_market_cap": min_market_cap if min_market_cap is not None else 1e9,
         "spx": spx,
         "weekly_floor": signals_floor() if weekly else None,
