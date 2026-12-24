@@ -5,9 +5,11 @@ name: Run screener
 # Run workflow.
 on:
   schedule:
-    # Cron is in UTC: 14:03 to 20:03 UTC = 18:03 to 00:03 in the UAE, which has no daylight saving. A
-    # few minutes past the hour because GitHub delays, and sometimes drops, runs set for exactly :00.
-    - cron: "3 14-20 * * 1-5"
+    # Cron is in UTC: 14:03 to 20:23 UTC = 18:03 to 00:23 in the UAE, which has no daylight saving.
+    # GitHub delays, and sometimes drops, scheduled runs, so :23 and :43 are backups: the check job
+    # ends them at once when the site has already been updated in the same clock hour.
+    - cron: "3,23,43 14-19 * * 1-5"
+    - cron: "3,23 20 * * 1-5"
   workflow_dispatch:
     inputs:
       min_market_cap:
@@ -23,7 +25,30 @@ concurrency:
   cancel-in-progress: false  # an hourly run waits for one started with the Run button
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = "schedule" ]; then
+            # The site's last update; if it can't be read, run the screener anyway.
+            last=$(gh api "repos/$GITHUB_REPOSITORY/commits/gh-pages" --jq .commit.committer.date) || last=""
+            echo "Site last updated: ${last:-unknown}. Now: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            if [ "${last:0:13}" = "$(date -u +%Y-%m-%dT%H)" ]; then run=false; fi
+          fi
+          echo "Run the screener: $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   screen:
+    needs: check
+    if: needs.check.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
