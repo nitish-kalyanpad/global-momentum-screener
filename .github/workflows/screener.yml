@@ -90,7 +90,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir _site
-          cp index.html vstop.html rs.html support.html highs.html _site/
+          cp index.html vstop.html rs.html support.html highs.html fundamentals.html _site/
           cp *.charts.json _site/ 2>/dev/null || true
           cp results.csv _site/results.csv
           touch _site/.nojekyll

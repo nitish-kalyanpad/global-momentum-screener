@@ -261,9 +261,12 @@ tbody tr.gtr td { padding: 0 8px; }
 .track th, .track td { height: 24px; padding: 0 8px; }
 .track thead th { cursor: default; height: 26px; }
 .track td b { font-weight: 500; color: var(--fg); }
+.soon { color: var(--fg); font-weight: 600; }
 .pnote { color: var(--muted); font-size: 11px; margin: 6px 0 0; max-width: 90ch; }
 
 @media (max-width: 640px) {
+  .pages { flex-wrap: wrap; row-gap: 0; }
+  .pages a { white-space: nowrap; }
   .seg { max-width: 100%; overflow-x: auto; }
   .seg button { flex: none; }
   .runbox { align-items: flex-start; }
@@ -360,6 +363,12 @@ tbody tr.gtr td { padding: 0 8px; }
       <button type="button" data-wk="ma" aria-pressed="false">Moving avg<span class="n" id="n-sp-ma"></span></button>
       <button type="button" data-wk="vs" aria-pressed="false">VStop<span class="n" id="n-sp-vs"></span></button>
     </div>
+    <div class="seg" id="fnseg" role="group" aria-label="Fundamental list" hidden>
+      <button type="button" data-wk="gr" aria-pressed="true">Growth<span class="n" id="n-fn-gr"></span></button>
+      <button type="button" data-wk="qu" aria-pressed="false">Quality<span class="n" id="n-fn-qu"></span></button>
+      <button type="button" data-wk="fp" aria-pressed="false">Fair price<span class="n" id="n-fn-fp"></span></button>
+      <button type="button" data-wk="all3" aria-pressed="false">All three<span class="n" id="n-fn-all3"></span></button>
+    </div>
     <div class="seg" id="viewseg" role="group" aria-label="View">
       <button type="button" data-view="table" aria-pressed="true">Table</button>
       <button type="button" data-view="charts" aria-pressed="false">Charts</button>
@@ -455,7 +464,7 @@ tbody tr.gtr td { padding: 0 8px; }
 const DATA = __DATA__;
 const PAGE = 50;
 // `only` lists the asset classes that have a column; `names` renames it for a class;
-// `pg` limits a column to some pages ('momentum', 'vstop', 'rs', 'support')
+// `pg` limits a column to some pages ('momentum', 'vstop', 'rs', 'support', 'highs', 'fundamentals')
 const PAGE_ID = DATA.meta.page || 'momentum';
 const COLS = [
   { k: 'no', label: 'No.', cls: 'n', sort: false },
@@ -470,6 +479,21 @@ const COLS = [
   { k: 'mc', label: 'Market Cap', names: { etf: 'AUM' }, cls: 'n', sort: 'num', only: ['stock', 'etf'], tip: 'In USD' },
   { k: 'er', label: 'Expense', cls: 'n', sort: 'num', only: ['etf'], tip: 'Expense ratio, % per year' },
   { k: 'px', label: 'Price', cls: 'n', sort: 'num', tip: 'Last close, in the quote currency' },
+  { k: 'fn', label: 'Fundamentals', sort: 'str', only: ['stock'], pg: 'fundamentals', fund: true, tip: 'Fundamental lists the stock is in (see the Fundamentals page for the rules). Stocks of $1B+ only' },
+  { k: 'ol', label: 'Outlook', sort: 'str', only: ['stock'], pg: 'fundamentals', fund: true, tip: 'Analysts\' sales forecast for the next quarter vs a year earlier: Expansionary 10%+, Steady 0 to 10%, Cautious below 0. Their view, not the company\'s own guidance' },
+  { k: 'ng', label: 'Sales Next Qtr', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Analysts\' sales forecast for the next quarter vs the same quarter a year earlier' },
+  { k: 'ne', label: 'Next Report', sort: 'str', only: ['stock'], pg: 'fundamentals', fund: true, tip: 'Next earnings report, by TradingView\'s calendar; often an estimate. Highlighted when it is within 14 days' },
+  { k: 'sq', label: 'Sales Qtr', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Sales in the latest quarter vs the same quarter a year earlier' },
+  { k: 'eq', label: 'EPS Qtr', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Diluted EPS in the latest quarter vs the same quarter a year earlier. ">500%" usually means last year\'s profit was close to zero' },
+  { k: 'st', label: 'Sales 12M', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Sales over the last 12 months vs the 12 months before' },
+  { k: 'et', label: 'EPS 12M', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Diluted EPS over the last 12 months vs the 12 months before. ">500%" usually means the earlier profit was close to zero' },
+  { k: 'om', label: 'Op Margin', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Operating profit as a share of sales, last 12 months' },
+  { k: 'fm', label: 'FCF Margin', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Free cash flow as a share of sales, last 12 months' },
+  { k: 'roic', label: 'ROIC', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Return on invested capital, last 12 months' },
+  { k: 'roe', label: 'ROE', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Return on equity, last 12 months' },
+  { k: 'de', label: 'Debt/Equity', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Total debt ÷ shareholders\' equity' },
+  { k: 'pe', label: 'P/E', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Price ÷ diluted EPS over the last 12 months. Can look low for cyclical companies at peak profits' },
+  { k: 'qe', label: 'Quarter End', sort: 'str', pg: 'fundamentals', tip: 'End of the latest reported quarter' },
   { k: 'spk', label: '1Y', sort: false, only: ['stock'], weekly: true, w: 96, tip: 'Weekly closes over the last year. The dashed line is the support level or the VStop on those pages' },
   { k: 'vst', label: 'VStop', cls: 'n', sort: 'num', pg: 'vstop', tip: 'Weekly Volatility Stop level now, in the quote currency' },
   { k: 'vsd', label: 'vs VStop', cls: 'n', sort: 'num', pg: 'vstop', tip: 'Latest close above the stop, in %. Negative means it has turned down again' },
@@ -479,7 +503,7 @@ const COLS = [
   { k: 'rsp', label: 'RS Prev Week', cls: 'n', sort: 'num', pg: 'rs', tip: 'The same RS one weekly bar earlier' },
   { k: 'wa', label: 'Weeks > 0', cls: 'n', sort: 'num', pg: 'rs', tip: 'How many weekly bars in a row RS has been above zero, this one included' },
   { k: 'p50', label: '50W Perf', cls: 'n', sort: 'num', pg: 'rs', tip: 'Price change over the same 50 weeks, in the quote currency' },
-  { k: 'vu', label: 'VStop', sort: 'str', only: ['stock'], weekly: true, pg: ['momentum', 'rs', 'support'], tip: 'Direction of the weekly Volatility Stop (20, 2×) now' },
+  { k: 'vu', label: 'VStop', sort: 'str', only: ['stock'], weekly: true, pg: ['momentum', 'rs', 'support', 'fundamentals'], tip: 'Direction of the weekly Volatility Stop (20, 2×) now' },
   { k: 'sk', label: 'Support', sort: 'str', only: ['stock'], weekly: true, tip: 'Kinds of support the price is at now. Swing low ×N: a level made of N weekly swing lows. Breakout retest: an old swing high it broke above. 50D / 200D: a rising moving average. VStop: the rising weekly Volatility Stop' },
   { k: 'sl', label: 'Level', cls: 'n', sort: 'num', pg: 'support', tip: 'The support level nearest the price (of the chosen kind), in the quote currency' },
   { k: 'sd', label: 'Above Level', cls: 'n', sort: 'num', pg: 'support', tip: 'How far the latest close is above the level, in weekly ATRs. 0 means right on it' },
@@ -493,7 +517,10 @@ const COLS = [
   { k: 'ab', label: 'Above Old High', cls: 'n', sort: 'num', pg: 'highs', tip: 'Latest close above the old high, in %' },
   { k: 'ofh', label: 'Off New High', cls: 'n', sort: 'num', pg: 'highs', tip: 'Latest close below the highest high since the breakout, in %' },
   { k: 'dp', label: 'Deepest Fall', cls: 'n', sort: 'num', pg: 'highs', tip: 'How far the price fell below the old high between it and the breakout, in %' },
-  { k: 'nh', label: 'Multi-Yr High', cls: 'n', sort: 'num', only: ['stock'], weekly: true, pg: ['momentum', 'vstop', 'rs', 'support'], tip: 'Broke above a high set this many years earlier, in the last 13 weeks, and still closes above it (see the Multi-Year Highs page)' },
+  { k: 'nh', label: 'Multi-Yr High', cls: 'n', sort: 'num', only: ['stock'], weekly: true, pg: ['momentum', 'vstop', 'rs', 'support', 'fundamentals'], tip: 'Broke above a high set this many years earlier, in the last 13 weeks, and still closes above it (see the Multi-Year Highs page)' },
+  { k: 'fn', label: 'Fundamentals', sort: 'str', only: ['stock'], pg: ['momentum', 'vstop', 'rs', 'support', 'highs'], fund: true, tip: 'Fundamental lists the stock is in (see the Fundamentals page for the rules). Stocks of $1B+ only' },
+  { k: 'ol', label: 'Outlook', sort: 'str', only: ['stock'], pg: ['momentum', 'vstop', 'rs', 'support', 'highs'], fund: true, tip: 'Analysts\' sales forecast for the next quarter vs a year earlier: Expansionary 10%+, Steady 0 to 10%, Cautious below 0. Their view, not the company\'s own guidance' },
+  { k: 'ne', label: 'Next Report', sort: 'str', only: ['stock'], pg: ['momentum', 'vstop', 'rs', 'support', 'highs'], fund: true, tip: 'Next earnings report, by TradingView\'s calendar; often an estimate. Highlighted when it is within 14 days' },
   { k: 'dq', label: 'Data', sort: 'str', pg: ['vstop', 'rs', 'support', 'highs'], tip: 'OK: the weekly history used here matches TradingView (ATR within 3%). Check: Yahoo\'s history differs, so the value may not match TradingView\'s chart' },
   { k: 'pf', label: '1M Perf', cls: 'n', sort: 'num', tip: 'Performance over the last month (Perf.1M), in the quote currency' },
   { k: 'p3', label: '3M Perf', cls: 'n', sort: 'num', only: ['etf'], tip: 'Performance over the last 3 months, in the quote currency' },
@@ -513,6 +540,7 @@ const CLASSES = {
 };
 const classFromHash = () => CLASSES[location.hash.slice(1)] ? location.hash.slice(1) : 'stock';
 const HAS_WEEKLY = ALL_ROWS.some(r => r.vu != null);
+const HAS_FUND = ALL_ROWS.some(r => r.gr != null);
 // industry grouping settings, kept in this browser
 const GROUP_KEY = 'groups';
 const GSET = (() => {
@@ -524,14 +552,15 @@ const GSEL = new Set();   // groups picked in the panel; empty = all
 let gShowAll = false;
 const GTOP = 10;          // groups shown before "Show all"
 const GROUP_NAMES = { in: ['industry', 'industries', 'Industry'], se: ['sector', 'sectors', 'Sector'] };
-const state = { view: (() => { try { return localStorage.getItem('view') === 'charts' ? 'charts' : 'table'; } catch { return 'table'; } })(), chips: new Set(), etfSma: true, ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : PAGE_ID === 'highs' ? '2' : 'done', hw: 12, key: { vstop: 'mc', rs: 'rs', support: 'cf', highs: 'yr' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
+const state = { view: (() => { try { return localStorage.getItem('view') === 'charts' ? 'charts' : 'table'; } catch { return 'table'; } })(), chips: new Set(), etfSma: true, ac: PAGE_ID === 'momentum' ? classFromHash() : 'stock', wk: PAGE_ID === 'rs' || PAGE_ID === 'support' ? 'all' : PAGE_ID === 'highs' ? '2' : PAGE_ID === 'fundamentals' ? 'gr' : 'done', hw: 12, key: { vstop: 'mc', rs: 'rs', support: 'cf', highs: 'yr', fundamentals: 'mc' }[PAGE_ID] || 'pf', dir: -1, cap: { stock: 1e9, etf: 1e9 }, bar: 'perf', ex: '', cn: '', q: '', page: 1 };
 // ETF rows include funds that only beat SPX, so they need the chosen 1M rule applied here
 const passesBar = (r, bar) => r.ac !== 'etf' || ((!state.etfSma || r.s20 > 0) &&
   (bar === 'perf' ? r.pf > DATA.meta.min_perf : r['vs' + bar[0]] > 0));
 // bw: weekly bars since the break (0 = the latest bar)
 const passesHigh = (r, wk) => (wk === '10' ? r.oe && r.hy >= 9.5 : r.yr >= +wk) && r.bw <= state.hw;
 const passesWeek = (r, wk) => PAGE_ID === 'highs' ? passesHigh(r, wk) : PAGE_ID === 'vstop' ? r.wk === wk : PAGE_ID === 'rs' ? wk === 'all' || r.nw
-  : PAGE_ID === 'support' ? wk === 'all' || isNum(r['l' + wk]) : true;
+  : PAGE_ID === 'support' ? wk === 'all' || isNum(r['l' + wk])
+  : PAGE_ID === 'fundamentals' ? (wk === 'all3' ? r.gr && r.qu && r.fp : r[wk]) : true;
 // the support page shows the level of the chosen kind, or the nearest one under "All"
 const SP_NEAREST = new Map();
 function pickSupportLevels(wk) {
@@ -541,7 +570,7 @@ function pickSupportLevels(wk) {
   });
 }
 const classRows = () => ALL_ROWS.filter(r => r.ac === state.ac && passesBar(r, state.bar) && passesWeek(r, state.wk));
-const hasCol = c => (!c.only || c.only.includes(state.ac)) && (!c.pg || [].concat(c.pg).includes(PAGE_ID)) && (!c.weekly || HAS_WEEKLY);
+const hasCol = c => (!c.only || c.only.includes(state.ac)) && (!c.pg || [].concat(c.pg).includes(PAGE_ID)) && (!c.weekly || HAS_WEEKLY) && (!c.fund || HAS_FUND);
 
 // ---- Watchlist (shared by every page) and "new since your last visit" (per page), kept in this browser ----
 const WL_KEY = 'watchlist';
@@ -567,10 +596,15 @@ const CHIPS = [
   { k: 'vu', label: 'VStop up', weekly: true, tip: 'Weekly VStop pointing up', test: r => r.vu === true },
   { k: 'sp', label: 'At support', weekly: true, tip: 'At a support level now (see the At Support page)', test: r => !!r.sk, skip: 'support' },
   { k: 'nh', label: 'Multi-year high', weekly: true, tip: 'Broke above a high from 2+ years ago in the last 13 weeks and still closes above it', test: r => isNum(r.nh), skip: 'highs' },
+  { k: 'gr', label: 'Growth', fund: true, tip: 'Sales and profit rising fast (see the Fundamentals page)', test: r => r.gr === true, skip: 'fundamentals' },
+  { k: 'qu', label: 'Quality', fund: true, tip: 'High returns and margins, strong cash flow, little debt (see the Fundamentals page)', test: r => r.qu === true, skip: 'fundamentals' },
+  { k: 'fp', label: 'Fair price', fund: true, tip: 'Growing, with a low P/E (see the Fundamentals page)', test: r => r.fp === true, skip: 'fundamentals' },
+  { k: 'ox', label: 'Expansionary', fund: true, tip: 'Analysts expect next-quarter sales to be up 10% or more on the year', test: r => r.ol === 'Expansionary' },
+  { k: 'oc', label: 'Cautious', fund: true, tip: 'Analysts expect next-quarter sales to be lower than a year earlier', test: r => r.ol === 'Cautious' },
   { k: 'wl', label: '★ Watchlist', tip: 'Only stocks you starred', test: r => WL.has(r.t) },
   { k: 'nw', label: 'New', tip: 'Only rows that weren\'t here the last time you opened this page', test: r => NEW.has(r.t) },
 ];
-const chipShown = c => (!c.weekly || (HAS_WEEKLY && state.ac === 'stock')) && c.skip !== PAGE_ID;
+const chipShown = c => (!c.weekly || (HAS_WEEKLY && state.ac === 'stock')) && (!c.fund || (HAS_FUND && state.ac === 'stock')) && c.skip !== PAGE_ID;
 const passesChips = r => CHIPS.every(c => !state.chips.has(c.k) || !chipShown(c) || c.test(r));
 const visibleCols = () => COLS.filter(hasCol);
 
@@ -762,11 +796,38 @@ function sparkCell(r) {
 const fmtMonthYear = d => new Date(d + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
 const fmtYears = (y, open) => isNum(y) ? `${y.toFixed(1)}y${open ? '+' : ''}` : '–';
 const fmtAgo = r => !isNum(r.bw) ? '–' : r.bw === 0 ? (r.bl ? 'This week' : 'Latest week') : r.bw === 1 ? '1 wk ago' : `${r.bw} wks ago`;
+const fmtDay = d => new Date(d + 'T00:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const reportsSoon = r => { const days = r.ne ? (Date.parse(r.ne + 'T00:00:00Z') - Date.now()) / 864e5 : NaN; return days > -1 && days <= 14; };
+const fmtGrowth = v => isNum(v) && v > 500 ? '&gt;500%' : fmtPct(v, true);
+// one line on what analysts expect, next to how the latest quarter went
+function outlookText(r) {
+  if (!r.ol) return '';
+  const dir = v => Math.abs(v) < 0.5 ? 'about flat' : v > 500 ? 'up more than 500%' : `${v > 0 ? 'up' : 'down'} ${Math.abs(v).toFixed(0)}%`;
+  const pace = !isNum(r.sq) || Math.abs(r.ng - r.sq) < 3 ? '' : r.ng > r.sq ? ' (improving)' : ' (slowing)';
+  return `Analysts expect next-quarter sales ${dir(r.ng)} on the year${isNum(r.sq) ? `, after ${dir(r.sq)} in the latest quarter${pace}` : ''}`;
+}
+const outlookCls = r => ({ Expansionary: 'pf', Cautious: 'neg' }[r.ol] || '');
+const growthCell = v => `<td class="n ${isNum(v) && v < 0 ? 'neg' : ''}"${isNum(v) && v > 500 ? ` title="${esc(fmtPct(v, true))}"` : ''}>${fmtGrowth(v)}</td>`;
 const pctCell = v => `<td class="n ${isNum(v) && v < 0 ? 'neg' : ''}">${fmtPct(v, true)}</td>`;
 const CELLS = {
   no: (r, n) => `<td class="n dim">${n}</td>`,
   wl: r => { const on = WL.has(r.t); return `<td><button type="button" class="star" data-star="${esc(r.t)}" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(r.t)} ${on ? 'from' : 'to'} watchlist">${on ? '★' : '☆'}</button></td>`; },
   spk: r => sparkCell(r),
+  fn: r => r.fn ? `<td>${esc(r.fn)}</td>` : '<td class="dim">–</td>',
+  ne: r => r.ne ? `<td class="${reportsSoon(r) ? 'soon' : ''}"${reportsSoon(r) ? ' title="Reports within 14 days"' : ''}>${fmtDay(r.ne)}</td>` : '<td class="dim">–</td>',
+  ol: r => r.ol ? `<td class="${outlookCls(r)}" title="${esc(outlookText(r))}">${r.ol}</td>` : '<td class="dim" title="No usable forecast">–</td>',
+  ng: r => growthCell(r.ng),
+  sq: r => growthCell(r.sq),
+  eq: r => growthCell(r.eq),
+  st: r => growthCell(r.st),
+  et: r => growthCell(r.et),
+  om: r => pctCell(r.om),
+  fm: r => pctCell(r.fm),
+  roic: r => pctCell(r.roic),
+  roe: r => pctCell(r.roe),
+  de: r => `<td class="n">${isNum(r.de) ? r.de.toFixed(2) : '–'}</td>`,
+  pe: r => `<td class="n">${isNum(r.pe) ? r.pe.toFixed(1) : '–'}</td>`,
+  qe: r => `<td>${r.qe ? fmtMonthYear(r.qe) : '–'}</td>`,
   vu: r => r.vu == null ? '<td class="dim">–</td>' : r.vu ? '<td class="pf">Up</td>' : '<td class="neg">Down</td>',
   p3: r => pctCell(r.p3),
   p6: r => pctCell(r.p6),
@@ -918,6 +979,8 @@ function cardFacts(r) {
       `Broke out <b>${fmtAgo(r).toLowerCase()}</b>`, `above it ${pctSpan(r.ab)}`);
   } else if (PAGE_ID === 'rs') {
     f.push(`<b>${fmtInt(r.wa)}</b> weeks &gt; 0`, `50W ${pctSpan(r.p50)}`);
+  } else if (PAGE_ID === 'fundamentals') {
+    f.push(`Sales ${pctSpan(r.sq)}`, `EPS <span class="${r.eq < 0 ? 'neg' : 'pf'}">${fmtGrowth(r.eq)}</span>`, `Op margin <b>${fmtPct(r.om, false)}</b>`, `P/E <b>${isNum(r.pe) ? r.pe.toFixed(1) : '–'}</b>`);
   } else if (r.ac === 'etf') {
     f.push(`3M ${pctSpan(r.p3)}`, `${COLS.find(c => c.k === 'vs').label} ${pctSpan(r.vs)}`);
   } else {
@@ -929,6 +992,9 @@ function cardFacts(r) {
     if (PAGE_ID !== 'support' && r.sk) f.push(`At <b>${esc(r.sk)}</b>`);
     if (PAGE_ID !== 'highs' && isNum(r.nh)) f.push(`<span class="pf">${fmtYears(r.nh, r.nho)} high</span>`);
   }
+  if (r.fn) f.push(`<b>${esc(r.fn)}</b>`);
+  if (r.ol) f.push(PAGE_ID === 'fundamentals' ? `<span class="${outlookCls(r)}">${r.ol}</span>: ${esc(outlookText(r))}` : `Outlook <span class="${outlookCls(r)}" title="${esc(outlookText(r))}">${r.ol}</span>`);
+  if (reportsSoon(r)) f.push(`<span class="soon">Reports ${fmtDay(r.ne)}</span>`);
   return f.map(x => `<span>${x}</span>`).join('');
 }
 function cardHtml(r, n) {
@@ -1128,6 +1194,13 @@ function renderRules() {
       `Weekly high went above the highest weekly high of the previous <b>${v.min_years}+ years</b>, within the last <b>${v.recent_weeks}</b> weekly bars, and the latest close is still above that old high · up to 10 years of split-adjusted history · latest bar is the week in progress · market cap ≥ <b>$${fmtCap(w.min_market_cap)}</b> · 10-day average volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${w.checked.toLocaleString('en-US')}</b> of ${w.universe.toLocaleString('en-US')} stocks`;
     return;
   }
+  if (PAGE_ID === 'fundamentals') {
+    const f = m.fund, all = state.wk === 'all3';
+    $('rules').innerHTML =
+      (all ? '<b>All three:</b> in the Growth, Quality and Fair price lists at once' : `<b>${{ gr: 'Growth', qu: 'Quality', fp: 'Fair price' }[state.wk]}:</b> ${esc(f.rules[state.wk])}`) +
+      ` · market cap ≥ <b>$${fmtCap(m.min_market_cap)}</b> · 10-day average volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${f.checked.toLocaleString('en-US')}</b> stocks<br><b>Outlook:</b> ${esc(f.outlook)}`;
+    return;
+  }
   if (PAGE_ID === 'rs') {
     const v = m.rs, w = m.weekly;
     const spx = isNum(w.spx_50w) ? ` (SPX <b>${fmtPct(w.spx_50w, true)}</b> over 50 weeks)` : '';
@@ -1173,6 +1246,11 @@ function init() {
     counts();
     document.querySelectorAll('#hiseg button').forEach(b => b.addEventListener('click', () => { state.wk = b.dataset.wk; setClass('stock', false); }));
     $('hiwin').addEventListener('change', e => { state.hw = +e.target.value; counts(); setClass('stock', false); });
+  }
+  if (PAGE_ID === 'fundamentals') {
+    $('acseg').hidden = true; $('fnseg').hidden = false;
+    ['gr', 'qu', 'fp', 'all3'].forEach(k => { $(`n-fn-${k}`).textContent = ALL_ROWS.filter(r => passesWeek(r, k)).length.toLocaleString('en-US'); });
+    document.querySelectorAll('#fnseg button').forEach(b => b.addEventListener('click', () => { state.wk = b.dataset.wk; setClass('stock', false); }));
   }
   if (PAGE_ID === 'rs') {
     $('acseg').hidden = true; $('rsseg').hidden = false;
@@ -1412,7 +1490,7 @@ function setClass(ac, updateHash = true) {
   state.ac = ac; state.ex = ''; state.cn = ''; state.page = 1;
   if (!hasCol(COLS.find(c => c.k === state.key))) { state.key = 'pf'; state.dir = -1; }
   document.querySelectorAll('#acseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ac === ac)));
-  document.querySelectorAll('#wkseg button, #rsseg button, #spseg button, #hiseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wk === state.wk)));
+  document.querySelectorAll('#wkseg button, #rsseg button, #spseg button, #hiseg button, #fnseg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.wk === state.wk)));
   $('bar-ctl').hidden = $('sma-ctl').hidden = ac !== 'etf';
   $('mc-ctl').hidden = $('cn-ctl').hidden = ac === 'crypto';
   $('mc-label').textContent = ac === 'etf' ? 'AUM' : 'Market cap';

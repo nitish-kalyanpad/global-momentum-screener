@@ -383,6 +383,18 @@ def with_weekly(view: pd.DataFrame, weekly: dict | None) -> pd.DataFrame:
     return view
 
 
+def with_fundamentals(view: pd.DataFrame, fund: pd.DataFrame | None) -> pd.DataFrame:
+    """Add the fundamental lists each stock is in, its outlook and its next report date, for the columns and
+    filters every page shares."""
+    if fund is None or view.empty:
+        return view
+    view, info = view.copy(), fund.set_index("ticker")
+    for k in ("fn", "ne", "gr", "qu", "fp", "ol", "ng", "sq"):
+        found = info[k].to_dict()
+        view[k] = pd.Series([found.get(t) for t in view["t"]], index=view.index, dtype=object)
+    return view
+
+
 def write_charts(html_path: str, view: pd.DataFrame, weekly: dict | None) -> str | None:
     """Weekly bars for the page's stocks, in a file beside the page that it loads only when the
     Charts view is opened. Returns the file name for the page to fetch."""
@@ -405,7 +417,7 @@ def weekly_meta(weekly: dict | None, empty_info: dict) -> dict:
     return {"weekly": weekly["info"], "breadth": weekly["breadth"], "track": weekly["track"]}
 
 
-def render_vstop_html(weekly: dict | None, links: list[dict] | None, path: str) -> str:
+def render_vstop_html(weekly: dict | None, fund: pd.DataFrame | None, links: list[dict] | None, path: str) -> str:
     """The weekly VStop page: stocks whose weekly Volatility Stop just turned up."""
     import vstop
 
@@ -427,13 +439,13 @@ def render_vstop_html(weekly: dict | None, links: list[dict] | None, path: str) 
         "vstop": {"length": vstop.VSTOP_LENGTH, "multiplier": vstop.VSTOP_MULTIPLIER},
         **weekly_meta(weekly, empty_weekly_info()),
     }
-    view = with_weekly(view, weekly)
+    view = with_fundamentals(with_weekly(view, weekly), fund)
     meta["charts"] = write_charts(path, view, weekly)
     meta["group_total"] = weekly["info"].get("groups") if weekly else None
     return fill_template(meta, view)
 
 
-def render_rs_html(weekly: dict | None, links: list[dict] | None, path: str) -> str:
+def render_rs_html(weekly: dict | None, fund: pd.DataFrame | None, links: list[dict] | None, path: str) -> str:
     """The relative strength page: stocks beating the S&P 500 over the last 50 weeks."""
     import rs
 
@@ -455,13 +467,13 @@ def render_rs_html(weekly: dict | None, links: list[dict] | None, path: str) -> 
         "rs": {"period": rs.RS_PERIOD, "benchmark": rs.RS_BENCHMARK},
         **weekly_meta(weekly, empty_weekly_info()),
     }
-    view = with_weekly(view, weekly)
+    view = with_fundamentals(with_weekly(view, weekly), fund)
     meta["charts"] = write_charts(path, view, weekly)
     meta["group_total"] = weekly["info"].get("groups") if weekly else None
     return fill_template(meta, view)
 
 
-def render_highs_html(weekly: dict | None, links: list[dict] | None, path: str) -> str:
+def render_highs_html(weekly: dict | None, fund: pd.DataFrame | None, links: list[dict] | None, path: str) -> str:
     """The multi-year highs page: stocks that broke above a high set years ago."""
     import highs
 
@@ -490,13 +502,13 @@ def render_highs_html(weekly: dict | None, links: list[dict] | None, path: str) 
         "highs": {"min_years": highs.MIN_YEARS, "recent_weeks": highs.RECENT_WEEKS},
         **weekly_meta(weekly, empty_weekly_info()),
     }
-    view = with_weekly(view, weekly)
+    view = with_fundamentals(with_weekly(view, weekly), fund)
     meta["charts"] = write_charts(path, view, weekly)
     meta["group_total"] = weekly["info"].get("groups") if weekly else None
     return fill_template(meta, view)
 
 
-def render_support_html(weekly: dict | None, links: list[dict] | None, path: str) -> str:
+def render_support_html(weekly: dict | None, fund: pd.DataFrame | None, links: list[dict] | None, path: str) -> str:
     """The support page: stocks that have pulled back to a support level."""
     import support
 
@@ -523,9 +535,32 @@ def render_support_html(weekly: dict | None, links: list[dict] | None, path: str
                     "pullback_weeks": support.PULLBACK_WEEKS},
         **weekly_meta(weekly, empty_weekly_info()),
     }
-    view = with_weekly(view, weekly)
+    view = with_fundamentals(with_weekly(view, weekly), fund)
     meta["charts"] = write_charts(path, view, weekly)
     meta["group_total"] = weekly["info"].get("groups") if weekly else None
+    return fill_template(meta, view)
+
+
+def render_fundamentals_html(weekly: dict | None, fund: pd.DataFrame | None, links: list[dict] | None, path: str) -> str:
+    """The fundamentals page: stocks in at least one of the Growth, Quality and Fair price lists."""
+    import fundamentals
+
+    rows = fund[fund["fn"].notna()] if fund is not None else pd.DataFrame()
+    view = pd.DataFrame() if rows.empty else pd.DataFrame({
+        **stock_view(rows),
+        **{k: rows[k] for k in fundamentals.FIGURES},
+        "qe": rows["qe"],
+    }).sort_values("mc", ascending=False)
+    view = with_fundamentals(with_weekly(view, weekly), fund)
+    meta = {
+        **page_meta("fundamentals", links),
+        "title": "Fundamentals",
+        "min_market_cap": signals_floor(),
+        "weekly_floor": signals_floor(),
+        "fund": {"rules": fundamentals.rules(), "outlook": fundamentals.outlook_rule(), "checked": 0 if fund is None else len(fund)},
+        "charts": write_charts(path, view, weekly),
+        "group_total": weekly["info"].get("groups") if weekly else None,
+    }
     return fill_template(meta, view)
 
 
@@ -540,7 +575,8 @@ def empty_weekly_info() -> dict:
 
 
 def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: dict,
-                links: list[dict] | None = None, weekly: dict | None = None, path: str = "results.html") -> str:
+                links: list[dict] | None = None, weekly: dict | None = None,
+                fund: pd.DataFrame | None = None, path: str = "results.html") -> str:
     """Self-contained dark/light table view of the screen (50 rows per page, sortable, filterable)."""
     geared = df["leveraged_flag"].isin(["Leveraged", "Inverse"])
     gearing = (df["leveraged_flag"].fillna("") + " " + df["leverage_ratio"].fillna("")).str.strip()
@@ -578,7 +614,7 @@ def render_html(df: pd.DataFrame, min_market_cap: float | None, spx: dict,
         "spx": spx,
         "weekly_floor": signals_floor() if weekly else None,
     }
-    view = with_weekly(view, weekly)
+    view = with_fundamentals(with_weekly(view, weekly), fund)
     meta["charts"] = write_charts(path, view, weekly)
     meta["group_total"] = weekly["info"].get("groups") if weekly else None
     return fill_template(meta, view)
@@ -614,6 +650,21 @@ def run_weekly(refresh: bool) -> dict | None:
     except Exception as exc:  # noqa: BLE001 - the momentum page must still be published
         print(f"warning: no weekly signals: {exc!r}", file=sys.stderr)
         return None
+
+
+def run_fundamentals() -> pd.DataFrame | None:
+    """Fundamental figures and lists. A failure here leaves the other pages without them."""
+    import fundamentals
+
+    try:
+        fund = fundamentals.run(SCAN_URL, STOCK_TYPES, signals_floor())
+    except Exception as exc:  # noqa: BLE001 - the other pages must still be published
+        print(f"warning: no fundamentals: {exc!r}", file=sys.stderr)
+        return None
+    print(f"Fundamentals: {len(fund)} stocks · "
+          + " · ".join(f"{label} {int(fund[k].sum())}" for k, label in fundamentals.LISTS.items())
+          + f" · outlook for {int(fund['ol'].notna().sum())}", file=sys.stderr)
+    return fund
 
 
 def main() -> int:
@@ -664,6 +715,13 @@ def main() -> int:
         "years earlier (default: highs.html; empty string to skip).",
     )
     parser.add_argument(
+        "--fundamentals-html",
+        default="fundamentals.html",
+        metavar="PATH",
+        help="Also write the fundamentals page: growth, quality and fairly priced growth stocks "
+        "(default: fundamentals.html; empty string to skip).",
+    )
+    parser.add_argument(
         "--refresh-history",
         action="store_true",
         help="Download every stock's weekly history again instead of using the saved copy.",
@@ -671,14 +729,15 @@ def main() -> int:
     args = parser.parse_args()
     weekly_pages = [(p, f) for p, f in (
         (args.vstop_html, render_vstop_html), (args.rs_html, render_rs_html), (args.support_html, render_support_html),
-        (args.highs_html, render_highs_html),
+        (args.highs_html, render_highs_html), (args.fundamentals_html, render_fundamentals_html),
     ) if p]
     links = None
     if args.html and weekly_pages:
         links = [{"id": "momentum", "label": "Momentum", "href": Path(args.html).name}]
         for path, label, page in ((args.vstop_html, "Weekly VStop", "vstop"), (args.rs_html, "RS vs SPX", "rs"),
                                   (args.support_html, "At Support", "support"),
-                                  (args.highs_html, "Multi-Year Highs", "highs")):
+                                  (args.highs_html, "Multi-Year Highs", "highs"),
+                                  (args.fundamentals_html, "Fundamentals", "fundamentals")):
             if path:
                 links.append({"id": page, "label": label, "href": Path(path).name})
 
@@ -692,14 +751,15 @@ def main() -> int:
     out.to_csv(args.out, index=False)
 
     weekly = run_weekly(args.refresh_history) if weekly_pages else None
+    fund = run_fundamentals() if weekly_pages else None
 
     if args.html:
         # the HTML view always gets the full screen result so its filters can widen again
         full = apply_client_side_filters(raw, None, etf_sma20=False)
-        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx, links, weekly, args.html)))
+        Path(args.html).write_text(wrap_page(render_html(full, args.min_market_cap, spx, links, weekly, fund, args.html)))
         print(f"wrote {args.html}", file=sys.stderr)
     for path, render in weekly_pages:
-        Path(path).write_text(wrap_page(render(weekly, links, path)))
+        Path(path).write_text(wrap_page(render(weekly, fund, links, path)))
         print(f"wrote {path}", file=sys.stderr)
 
     stocks = out[out["asset_class"] == "stock"]

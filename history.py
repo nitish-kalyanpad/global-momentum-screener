@@ -92,6 +92,15 @@ def scan(scan_url: str, payload: dict) -> list[dict]:
     return response.json().get("data") or []
 
 
+def universe_filter(min_market_cap: float) -> list[dict]:
+    """The stocks the weekly and fundamental screens cover."""
+    return [
+        {"left": "market_cap_basic", "operation": "egreater", "right": min_market_cap},
+        {"left": VOLUME_FIELD, "operation": "greater", "right": MIN_VOLUME},
+        {"left": "is_primary", "operation": "equal", "right": True},
+    ]
+
+
 def fetch_universe(scan_url: str, stock_types: dict, min_market_cap: float) -> pd.DataFrame:
     columns = ["name", "exchange", "description", "sector", "industry", "country", "currency",
                "market_cap_basic", "close", VOLUME_FIELD, "Perf.1M", "Perf.W", *TV_WEEK, "ATR|1W",
@@ -101,11 +110,7 @@ def fetch_universe(scan_url: str, stock_types: dict, min_market_cap: float) -> p
         data = scan(scan_url, {
             "markets": [],
             "columns": columns,
-            "filter": [
-                {"left": "market_cap_basic", "operation": "egreater", "right": min_market_cap},
-                {"left": VOLUME_FIELD, "operation": "greater", "right": MIN_VOLUME},
-                {"left": "is_primary", "operation": "equal", "right": True},
-            ],
+            "filter": universe_filter(min_market_cap),
             "filter2": stock_types,
             "sort": {"sortBy": "market_cap_basic", "sortOrder": "desc"},
             "range": [offset, offset + 1000],
