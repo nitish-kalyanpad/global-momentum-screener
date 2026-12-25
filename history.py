@@ -87,9 +87,18 @@ def yahoo_candidates(exchange: str, name: str, country: str | None) -> list[str]
 
 
 def scan(scan_url: str, payload: dict) -> list[dict]:
-    response = requests.post(scan_url, json=payload, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
-    response.raise_for_status()
-    return response.json().get("data") or []
+    """Rows from the scanner. It now and then rejects a valid request, so a failure is retried."""
+    for pause in (3, 10, None):
+        try:
+            response = requests.post(scan_url, json=payload, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+            response.raise_for_status()
+            return response.json().get("data") or []
+        except requests.RequestException as exc:
+            if pause is None:
+                raise
+            print(f"  scanner: {exc!r}; trying again in {pause}s", file=sys.stderr)
+            time.sleep(pause)
+    return []
 
 
 def universe_filter(min_market_cap: float) -> list[dict]:

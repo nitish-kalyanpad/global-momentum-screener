@@ -389,7 +389,7 @@ def with_fundamentals(view: pd.DataFrame, fund: pd.DataFrame | None) -> pd.DataF
     if fund is None or view.empty:
         return view
     view, info = view.copy(), fund.set_index("ticker")
-    for k in ("fn", "ne", "gr", "qu", "fp", "ol", "ng", "sq"):
+    for k in ("fn", "ne", "gr", "qu", "fp", "ol", "ng", "sq", "pk", "pr"):
         found = info[k].to_dict()
         view[k] = pd.Series([found.get(t) for t in view["t"]], index=view.index, dtype=object)
     return view
@@ -549,6 +549,7 @@ def render_fundamentals_html(weekly: dict | None, fund: pd.DataFrame | None, lin
     view = pd.DataFrame() if rows.empty else pd.DataFrame({
         **stock_view(rows),
         **{k: rows[k] for k in fundamentals.FIGURES},
+        "p5": rows["p5"],
         "qe": rows["qe"],
     }).sort_values("mc", ascending=False)
     view = with_fundamentals(with_weekly(view, weekly), fund)
@@ -557,7 +558,8 @@ def render_fundamentals_html(weekly: dict | None, fund: pd.DataFrame | None, lin
         "title": "Fundamentals",
         "min_market_cap": signals_floor(),
         "weekly_floor": signals_floor(),
-        "fund": {"rules": fundamentals.rules(), "outlook": fundamentals.outlook_rule(), "checked": 0 if fund is None else len(fund)},
+        "fund": {"rules": fundamentals.rules(), "outlook": fundamentals.outlook_rule(),
+                 "peak": {"ratio": fundamentals.PEAK_EPS_RATIO, "years": fundamentals.AVERAGE_YEARS}, "checked": 0 if fund is None else len(fund)},
         "charts": write_charts(path, view, weekly),
         "group_total": weekly["info"].get("groups") if weekly else None,
     }
@@ -663,7 +665,7 @@ def run_fundamentals() -> pd.DataFrame | None:
         return None
     print(f"Fundamentals: {len(fund)} stocks · "
           + " · ".join(f"{label} {int(fund[k].sum())}" for k, label in fundamentals.LISTS.items())
-          + f" · outlook for {int(fund['ol'].notna().sum())}", file=sys.stderr)
+          + f" · outlook for {int(fund['ol'].notna().sum())} · peak profits flag on {int(fund['pk'].sum())}", file=sys.stderr)
     return fund
 
 

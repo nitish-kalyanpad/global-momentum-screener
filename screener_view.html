@@ -261,6 +261,7 @@ tbody tr.gtr td { padding: 0 8px; }
 .track th, .track td { height: 24px; padding: 0 8px; }
 .track thead th { cursor: default; height: 26px; }
 .track td b { font-weight: 500; color: var(--fg); }
+.peak { margin-left: 6px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .soon { color: var(--fg); font-weight: 600; }
 .pnote { color: var(--muted); font-size: 11px; margin: 6px 0 0; max-width: 90ch; }
 
@@ -493,6 +494,8 @@ const COLS = [
   { k: 'roe', label: 'ROE', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Return on equity, last 12 months' },
   { k: 'de', label: 'Debt/Equity', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Total debt ÷ shareholders\' equity' },
   { k: 'pe', label: 'P/E', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Price ÷ diluted EPS over the last 12 months. Can look low for cyclical companies at peak profits' },
+  { k: 'p5', label: '5Y Avg P/E', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'Price ÷ average diluted EPS over the last 5 fiscal years. Much higher than the P/E means profits are well above their usual level' },
+  { k: 'pr', label: 'EPS vs 5Y Avg', cls: 'n', sort: 'num', pg: 'fundamentals', tip: 'EPS over the last 12 months as a multiple of its average over the last 5 fiscal years. Above 2× gets the "Peak profits?" flag: a cyclical peak, or simply fast growth' },
   { k: 'qe', label: 'Quarter End', sort: 'str', pg: 'fundamentals', tip: 'End of the latest reported quarter' },
   { k: 'spk', label: '1Y', sort: false, only: ['stock'], weekly: true, w: 96, tip: 'Weekly closes over the last year. The dashed line is the support level or the VStop on those pages' },
   { k: 'vst', label: 'VStop', cls: 'n', sort: 'num', pg: 'vstop', tip: 'Weekly Volatility Stop level now, in the quote currency' },
@@ -806,6 +809,7 @@ function outlookText(r) {
   const pace = !isNum(r.sq) || Math.abs(r.ng - r.sq) < 3 ? '' : r.ng > r.sq ? ' (improving)' : ' (slowing)';
   return `Analysts expect next-quarter sales ${dir(r.ng)} on the year${isNum(r.sq) ? `, after ${dir(r.sq)} in the latest quarter${pace}` : ''}`;
 }
+const peakTag = r => r.pk ? `<span class="peak" title="EPS over the last 12 months is ${r.pr.toFixed(1)}× its 5-year average. Profits may be at a cyclical peak, or the company may simply be growing fast">Peak profits?</span>` : '';
 const outlookCls = r => ({ Expansionary: 'pf', Cautious: 'neg' }[r.ol] || '');
 const growthCell = v => `<td class="n ${isNum(v) && v < 0 ? 'neg' : ''}"${isNum(v) && v > 500 ? ` title="${esc(fmtPct(v, true))}"` : ''}>${fmtGrowth(v)}</td>`;
 const pctCell = v => `<td class="n ${isNum(v) && v < 0 ? 'neg' : ''}">${fmtPct(v, true)}</td>`;
@@ -813,7 +817,9 @@ const CELLS = {
   no: (r, n) => `<td class="n dim">${n}</td>`,
   wl: r => { const on = WL.has(r.t); return `<td><button type="button" class="star" data-star="${esc(r.t)}" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(r.t)} ${on ? 'from' : 'to'} watchlist">${on ? '★' : '☆'}</button></td>`; },
   spk: r => sparkCell(r),
-  fn: r => r.fn ? `<td>${esc(r.fn)}</td>` : '<td class="dim">–</td>',
+  fn: r => r.fn || r.pk ? `<td>${esc(r.fn)}${peakTag(r)}</td>` : '<td class="dim">–</td>',
+  p5: r => `<td class="n">${isNum(r.p5) ? r.p5.toFixed(1) : '–'}</td>`,
+  pr: r => `<td class="n">${isNum(r.pr) ? r.pr.toFixed(1) + '×' : '–'}</td>`,
   ne: r => r.ne ? `<td class="${reportsSoon(r) ? 'soon' : ''}"${reportsSoon(r) ? ' title="Reports within 14 days"' : ''}>${fmtDay(r.ne)}</td>` : '<td class="dim">–</td>',
   ol: r => r.ol ? `<td class="${outlookCls(r)}" title="${esc(outlookText(r))}">${r.ol}</td>` : '<td class="dim" title="No usable forecast">–</td>',
   ng: r => growthCell(r.ng),
@@ -992,7 +998,7 @@ function cardFacts(r) {
     if (PAGE_ID !== 'support' && r.sk) f.push(`At <b>${esc(r.sk)}</b>`);
     if (PAGE_ID !== 'highs' && isNum(r.nh)) f.push(`<span class="pf">${fmtYears(r.nh, r.nho)} high</span>`);
   }
-  if (r.fn) f.push(`<b>${esc(r.fn)}</b>`);
+  if (r.fn || r.pk) f.push(`${r.fn ? `<b>${esc(r.fn)}</b>` : ''}${peakTag(r)}`);
   if (r.ol) f.push(PAGE_ID === 'fundamentals' ? `<span class="${outlookCls(r)}">${r.ol}</span>: ${esc(outlookText(r))}` : `Outlook <span class="${outlookCls(r)}" title="${esc(outlookText(r))}">${r.ol}</span>`);
   if (reportsSoon(r)) f.push(`<span class="soon">Reports ${fmtDay(r.ne)}</span>`);
   return f.map(x => `<span>${x}</span>`).join('');
@@ -1198,7 +1204,7 @@ function renderRules() {
     const f = m.fund, all = state.wk === 'all3';
     $('rules').innerHTML =
       (all ? '<b>All three:</b> in the Growth, Quality and Fair price lists at once' : `<b>${{ gr: 'Growth', qu: 'Quality', fp: 'Fair price' }[state.wk]}:</b> ${esc(f.rules[state.wk])}`) +
-      ` · market cap ≥ <b>$${fmtCap(m.min_market_cap)}</b> · 10-day average volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${f.checked.toLocaleString('en-US')}</b> stocks<br><b>Outlook:</b> ${esc(f.outlook)}`;
+      ` · market cap ≥ <b>$${fmtCap(m.min_market_cap)}</b> · 10-day average volume &gt; <b>${m.min_volume.toLocaleString('en-US')}</b> · checked <b>${f.checked.toLocaleString('en-US')}</b> stocks<br><b>Outlook:</b> ${esc(f.outlook)}<br><b>Peak profits?</b> EPS over the last 12 months is more than ${f.peak.ratio}× its ${f.peak.years}-year average`;
     return;
   }
   if (PAGE_ID === 'rs') {
@@ -1384,7 +1390,7 @@ function downloadCsv() {
   const lines = [cols.map(c => cell(label(c))).join(',')];
   if (cols.some(c => c.k === 'px')) lines[0] += ',Currency';
   sorted(filtered()).forEach(r => {
-    let line = cols.map(c => cell(c.k === 'vu' && r.vu != null ? (r.vu ? 'Up' : 'Down') : r[c.k])).join(',');
+    let line = cols.map(c => cell(c.k === 'vu' && r.vu != null ? (r.vu ? 'Up' : 'Down') : c.k === 'fn' && r.pk ? [r.fn, 'Peak profits?'].filter(Boolean).join(' · ') : r[c.k])).join(',');
     if (cols.some(c => c.k === 'px')) line += ',' + cell(r.cur);
     lines.push(line);
   });
