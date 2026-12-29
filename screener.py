@@ -373,7 +373,7 @@ def with_weekly(view: pd.DataFrame, weekly: dict | None) -> pd.DataFrame:
         return view
     sig, sparks = weekly["signals"], weekly["sparks"]
     view = view.copy()
-    for k in ("rs", "vu", "sk", "cf", "vst", "sl", "nh", "nho"):
+    for k in ("rs", "vu", "sk", "cf", "vst", "sl", "nh", "nho", "bk", "bkw"):
         own = view[k] if k in view else None
         shared = pd.Series([sig.get(t, {}).get(k) for t in view["t"]], index=view.index, dtype=object)
         view[k] = shared if own is None else own.where(own.notna(), shared)
@@ -566,6 +566,40 @@ def render_fundamentals_html(weekly: dict | None, fund: pd.DataFrame | None, lin
     return fill_template(meta, view)
 
 
+def render_breakouts_html(weekly: dict | None, fund: pd.DataFrame | None, links: list[dict] | None, path: str) -> str:
+    """The breakouts page: stocks whose weekly close has just come out of a chart pattern."""
+    import breakouts
+
+    rows = weekly["breakouts"] if weekly else pd.DataFrame()
+    view = pd.DataFrame() if rows.empty else pd.DataFrame({
+        **stock_view(rows, "last_close"),
+        "bk": rows["pattern"],
+        "kd": rows["kind"],
+        "bkw": rows["weeks_ago"],
+        "bl": rows["live"],
+        "bkp": rows["pivot"],
+        "bka": rows["above"],
+        "bkn": rows["weeks"],
+        "bkd": rows["depth"],
+        "rv": rows["vol_ratio"],
+        "ln": rows["draw"],
+        "dq": rows["matches_tv"].map({True: "OK", False: "Check"}),
+        "dqg": rows["atr_gap"],
+    })
+    meta = {
+        **page_meta("breakouts", links),
+        "title": "Fresh Breakouts",
+        "min_market_cap": signals_floor(),
+        "breakouts": {"recent_weeks": breakouts.RECENT_WEEKS, "min_weeks": breakouts.WINDOWS[-1],
+                      "max_weeks": breakouts.WINDOWS[0], "clear_atr": breakouts.CLEAR_ATR},
+        **weekly_meta(weekly, empty_weekly_info()),
+    }
+    view = with_fundamentals(with_weekly(view, weekly), fund)
+    meta["charts"] = write_charts(path, view, weekly)
+    meta["group_total"] = weekly["info"].get("groups") if weekly else None
+    return fill_template(meta, view)
+
+
 def signals_floor() -> float:
     import signals
 
@@ -717,6 +751,13 @@ def main() -> int:
         "years earlier (default: highs.html; empty string to skip).",
     )
     parser.add_argument(
+        "--breakouts-html",
+        default="breakouts.html",
+        metavar="PATH",
+        help="Also write the breakouts page: stocks that have just closed out of a range, cup with handle, "
+        "channel or triangle (default: breakouts.html; empty string to skip).",
+    )
+    parser.add_argument(
         "--fundamentals-html",
         default="fundamentals.html",
         metavar="PATH",
@@ -731,7 +772,8 @@ def main() -> int:
     args = parser.parse_args()
     weekly_pages = [(p, f) for p, f in (
         (args.vstop_html, render_vstop_html), (args.rs_html, render_rs_html), (args.support_html, render_support_html),
-        (args.highs_html, render_highs_html), (args.fundamentals_html, render_fundamentals_html),
+        (args.highs_html, render_highs_html), (args.breakouts_html, render_breakouts_html),
+        (args.fundamentals_html, render_fundamentals_html),
     ) if p]
     links = None
     if args.html and weekly_pages:
@@ -739,6 +781,7 @@ def main() -> int:
         for path, label, page in ((args.vstop_html, "Weekly VStop", "vstop"), (args.rs_html, "RS vs SPX", "rs"),
                                   (args.support_html, "At Support", "support"),
                                   (args.highs_html, "Multi-Year Highs", "highs"),
+                                  (args.breakouts_html, "Breakouts", "breakouts"),
                                   (args.fundamentals_html, "Fundamentals", "fundamentals")):
             if path:
                 links.append({"id": page, "label": label, "href": Path(path).name})

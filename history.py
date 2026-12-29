@@ -112,7 +112,7 @@ def universe_filter(min_market_cap: float) -> list[dict]:
 
 def fetch_universe(scan_url: str, stock_types: dict, min_market_cap: float) -> pd.DataFrame:
     columns = ["name", "exchange", "description", "sector", "industry", "country", "currency",
-               "market_cap_basic", "close", VOLUME_FIELD, "Perf.1M", "Perf.W", *TV_WEEK, "ATR|1W",
+               "market_cap_basic", "close", VOLUME_FIELD, "average_volume_90d_calc", "Perf.1M", "Perf.W", *TV_WEEK, "ATR|1W",
                "SMA50", "SMA50[1]", "SMA200", "SMA200[1]"]
     rows, offset = [], 0
     while True:

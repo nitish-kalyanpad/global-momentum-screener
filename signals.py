@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import sys
 import time
+import zlib
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import breakouts as bo
 import highs as hi
 import history
 import rs as rsmod
@@ -50,6 +52,12 @@ SIGNALS = {  # track record rows, in page order
     "support_rs": "Reached support with RS above 0",
     "ath": "Broke a high from 2+ years ago",
     "ath5": "Broke a high from 5+ years ago",
+    "bo": "Broke out of any pattern",
+    "bo_rg": "Broke out of a range",
+    "bo_ch": "Broke out of a cup with handle",
+    "bo_cn": "Broke out of a channel",
+    "bo_tr": "Broke out of a triangle",
+    "bo_rs": "Broke out with RS above 0",
 }
 
 
@@ -117,7 +125,15 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
     todo_weeks = [w for w in weeks if w not in saved_support]
     new_support = {w: {"checked": 0, "at": {}} for w in todo_weeks}
 
-    flips, rs_rows, sup_rows, high_rows = [], [], [], []
+    # past breakouts too, and again when their rules change
+    bo_rule = f"{rule} {zlib.crc32(Path(bo.__file__).read_bytes())}"
+    if cache.get("breakout_rule") != bo_rule:
+        cache["breakouts"], cache["breakout_rule"] = {}, bo_rule
+    saved_bo = cache.setdefault("breakouts", {})
+    todo_bo = [w for w in weeks if w not in saved_bo]
+    new_bo = {w: {"checked": 0, "at": {}} for w in todo_bo}
+
+    flips, rs_rows, sup_rows, high_rows, bo_rows = [], [], [], [], []
     breaks_now = 0
     signals: dict[str, dict] = {}
     sparks: dict[str, tuple] = {}
@@ -172,6 +188,12 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
         if high:
             high_rows.append({**row, **high, **quality})
 
+        # out of a range, cup with handle, channel or triangle
+        out = bo.breakout_record(idx, h, l, c, atr, complete)
+        if out:
+            v10, v90 = row.get(history.VOLUME_FIELD), row.get("average_volume_90d_calc")
+            bo_rows.append({**row, **out, "vol_ratio": v10 / v90 if v10 and v90 else None, **quality})
+
         signals[t] = {
             "rs": float(rs[-1]) if np.isfinite(rs[-1]) else None,
             "vu": bool(up[-1]),
@@ -181,6 +203,8 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
             "sl": now_sup["level"] if now_sup else None,
             "nh": round(high["years"], 1) if high else None,
             "nho": bool(high["open_ended"]) if high else None,
+            "bk": out["pattern"] if out else None,
+            "bkw": out["weeks_ago"] if out else None,
         }
         sparks[t] = spark(c)
         charts[t] = chart(h, l, c, stop) + [idx[-1].strftime("%Y-%m-%d")]
@@ -224,13 +248,23 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
                 s = sp.support_at(h, l, c, i, atr[i], lows, highs, past_mas, stop[i] if up[i] else np.nan)
                 if s:
                     new_support[w]["at"][t] = s["mask"]
+        for w in todo_bo:
+            i = pos.get(w)
+            if i is None or i < MIN_BARS:
+                continue
+            new_bo[w]["checked"] += 1
+            p = bo.breakout_at(h, l, c, atr, i)
+            if p:
+                new_bo[w]["at"][t] = p["kind"]
         kept[t] = (pos, fwd, rs)
 
     saved_support.update(new_support)
-    for w in [w for w in saved_support if w < weeks[0]]:
-        del saved_support[w]
+    saved_bo.update(new_bo)
+    for saved in (saved_support, saved_bo):
+        for w in [w for w in saved if w < weeks[0]]:
+            del saved[w]
     print(f"  signals: {checked} stocks in {time.monotonic() - t0:.0f}s "
-          f"(support worked out for {len(todo_weeks)} past weeks)", file=sys.stderr)
+          f"(support worked out for {len(todo_weeks)} past weeks, breakouts for {len(todo_bo)})", file=sys.stderr)
 
     # support events: the first week of each stretch at support
     for i_w, w in enumerate(weeks):
@@ -256,11 +290,28 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
                 if np.isfinite(rs[i]) and rs[i] > 0:
                     events.append(("support_rs", w, hz, r))
 
+    # breakout events: a further one within RECENT_WEEKS of the last is the same move
+    last_bo: dict[str, int] = {}
+    for i_w, w in enumerate(weeks):
+        for t, kind in saved_bo.get(w, {}).get("at", {}).items():
+            again = i_w - last_bo.get(t, -99) <= bo.RECENT_WEEKS
+            last_bo[t] = i_w
+            if again or t not in kept or w not in kept[t][0]:
+                continue
+            pos, fwd, rs = kept[t]
+            i = pos[w]
+            for hz in HORIZONS:
+                r = fwd[hz][i]
+                if np.isfinite(r):
+                    events += [("bo", w, hz, r), (f"bo_{kind}", w, hz, r)]
+                    if np.isfinite(rs[i]) and rs[i] > 0:
+                        events.append(("bo_rs", w, hz, r))
+
     track = track_record(events, base)
     series = []
     for w in weeks:
         b = breadth.get(w)
-        s = saved_support.get(w)
+        s, o = saved_support.get(w), saved_bo.get(w)
         if not b or not b[0]:
             continue
         series.append({
@@ -269,6 +320,7 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
             "vu": b[2] / b[0] * 100,
             "sp": len(s["at"]) / s["checked"] * 100 if s and s["checked"] else None,
             "nh": b[3] / b[0] * 100,
+            "bo": len(o["at"]) / o["checked"] * 100 if o and o["checked"] else None,
         })
     now_point = None
     if checked:
@@ -278,6 +330,7 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
             "vu": sum(v["vu"] for v in signals.values()) / checked * 100,
             "sp": len(sup_rows) / checked * 100,
             "nh": breaks_now / checked * 100,
+            "bo": sum(r["weeks_ago"] == 0 for r in bo_rows) / checked * 100,
         }
 
     history.save_cache(cache, cache_path)
@@ -295,9 +348,10 @@ def run(scan_url: str, stock_types: dict, min_market_cap: float = WEEKLY_MIN_MAR
     flips_df, rs_df, sup_df = pd.DataFrame(flips), pd.DataFrame(rs_rows), pd.DataFrame(sup_rows)
     print(f"VStop: {int((flips_df.get('week') == 'done').sum()) if len(flips_df) else 0} turned up last week, "
           f"{int((flips_df.get('week') == 'live').sum()) if len(flips_df) else 0} this week so far · "
-          f"RS: {len(rs_df)} above 0 · Support: {len(sup_df)} of {checked}", file=sys.stderr)
+          f"RS: {len(rs_df)} above 0 · Support: {len(sup_df)} · Breakouts: {len(bo_rows)} of {checked}", file=sys.stderr)
     return {
-        "flips": flips_df, "rs": rs_df, "support": sup_df, "highs": pd.DataFrame(high_rows), "signals": signals, "sparks": sparks, "charts": charts,
+        "flips": flips_df, "rs": rs_df, "support": sup_df, "highs": pd.DataFrame(high_rows),
+        "breakouts": pd.DataFrame(bo_rows), "signals": signals, "sparks": sparks, "charts": charts,
         "breadth": {"weeks": series, "now": now_point}, "track": track, "info": info,
     }
 
